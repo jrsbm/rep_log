@@ -1,18 +1,28 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../../data/database.dart';
 import '../../data/providers.dart';
 import '../../data/repositories/exercise_repository.dart';
 
-class ExerciseLibraryScreen extends ConsumerWidget {
+class ExerciseLibraryScreen extends ConsumerStatefulWidget {
   const ExerciseLibraryScreen({super.key, this.onSelect});
 
   /// If set, the screen acts as a picker.
   final void Function(Exercise exercise)? onSelect;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final exercises = ref.watch(exercisesProvider);
+  ConsumerState<ExerciseLibraryScreen> createState() =>
+      _ExerciseLibraryScreenState();
+}
+
+class _ExerciseLibraryScreenState extends ConsumerState<ExerciseLibraryScreen> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final onSelect = widget.onSelect;
+    final exercises = ref.watch(exercisesProvider(_query));
 
     return Scaffold(
       appBar: AppBar(
@@ -24,13 +34,13 @@ class ExerciseLibraryScreen extends ConsumerWidget {
             child: SearchBar(
               hintText: 'Search exercises',
               leading: const Icon(Icons.search),
-              onChanged: ref.read(exerciseSearchProvider.notifier).set,
+              onChanged: (v) => setState(() => _query = v),
             ),
           ),
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _addExercise(context, ref),
+        onPressed: _addExercise,
         icon: const Icon(Icons.add),
         label: const Text('Custom'),
       ),
@@ -57,10 +67,10 @@ class ExerciseLibraryScreen extends ConsumerWidget {
                   ? IconButton(
                       icon: const Icon(Icons.delete_outline),
                       tooltip: 'Delete',
-                      onPressed: () => _delete(context, ref, ex),
+                      onPressed: () => _delete(ex),
                     )
                   : null,
-              onTap: onSelect == null ? null : () => onSelect!(ex),
+              onTap: onSelect == null ? null : () => onSelect(ex),
             ));
           }
           return ListView(
@@ -72,7 +82,7 @@ class ExerciseLibraryScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _addExercise(BuildContext context, WidgetRef ref) async {
+  Future<void> _addExercise() async {
     final result = await showDialog<(String, String)>(
       context: context,
       builder: (_) => const _AddExerciseDialog(),
@@ -84,11 +94,11 @@ class ExerciseLibraryScreen extends ConsumerWidget {
           .read(exerciseRepositoryProvider)
           .addCustom(result.$1, result.$2);
     } on DuplicateExerciseException catch (e) {
-      if (context.mounted) _snack(context, e.toString());
+      if (mounted) _snack(e.toString());
     }
   }
 
-  Future<void> _delete(BuildContext context, WidgetRef ref, Exercise ex) async {
+  Future<void> _delete(Exercise ex) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -106,12 +116,12 @@ class ExerciseLibraryScreen extends ConsumerWidget {
     if (confirmed != true) return;
 
     final ok = await ref.read(exerciseRepositoryProvider).deleteCustom(ex.id);
-    if (!ok && context.mounted) {
-      _snack(context, 'Can\'t delete: it\'s used in a logged workout');
+    if (!ok && mounted) {
+      _snack('Can\'t delete: it\'s used in a logged workout');
     }
   }
 
-  void _snack(BuildContext context, String message) {
+  void _snack(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));

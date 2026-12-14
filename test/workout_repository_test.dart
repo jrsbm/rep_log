@@ -97,4 +97,59 @@ void main() {
 
     expect(await repo.previousSets(squatId, current), isEmpty);
   });
+
+    test('summaries are newest first with set count and volume', () async {
+    final older = await workoutWithSets(
+        DateTime(2026, 1, 1), benchId, [(100.0, 5), (100.0, 5)]);
+    final newer = await repo.createWorkout(DateTime(2026, 2, 1));
+    final bench = await repo.addExercise(newer, benchId);
+    await repo.addExercise(newer, squatId);
+    await repo.addSet(bench, weight: 50, reps: 10);
+
+    final list = await repo.watchSummaries().first;
+
+    expect(list.map((s) => s.workout.id), [newer, older]);
+    expect(list[0].exerciseNames, ['Bench Press', 'Squat']);
+    expect(list[0].setCount, 1);
+    expect(list[0].volume, 500);
+    expect(list[1].setCount, 2);
+    expect(list[1].volume, 1000);
+  });
+
+  test('an empty workout still appears in summaries', () async {
+    await repo.createWorkout();
+    final list = await repo.watchSummaries().first;
+    expect(list.single.exerciseNames, isEmpty);
+    expect(list.single.setCount, 0);
+  });
+
+  test('deleteWorkout removes exercises and sets too', () async {
+    final w = await workoutWithSets(DateTime.now(), benchId, [(100.0, 5)]);
+
+    await repo.deleteWorkout(w);
+
+    expect(await repo.watchWorkout(w).first, isNull);
+    expect(await db.select(db.workoutExercises).get(), isEmpty);
+    expect(await db.select(db.setEntries).get(), isEmpty);
+  });
+
+  test('deleteWorkoutIfEmpty only deletes workouts without exercises', () async {
+    final empty = await repo.createWorkout();
+    final used = await workoutWithSets(DateTime.now(), benchId, [(100.0, 5)]);
+
+    await repo.deleteWorkoutIfEmpty(empty);
+    await repo.deleteWorkoutIfEmpty(used);
+
+    expect(await repo.watchWorkout(empty).first, isNull);
+    expect(await repo.watchWorkout(used).first, isNotNull);
+  });
+
+  test('updateWorkoutDate moves a workout to another day', () async {
+    final w = await repo.createWorkout(DateTime(2026, 5, 1, 10, 30));
+    await repo.updateWorkoutDate(w, DateTime(2026, 4, 28, 10, 30));
+
+    expect((await repo.watchWorkout(w).first)!.date, DateTime(2026, 4, 28, 10, 30));
+    expect(await repo.watchWorkoutOn(DateTime(2026, 4, 28)).first, isNotNull);
+    expect(await repo.watchWorkoutOn(DateTime(2026, 5, 1)).first, isNull);
+  });
 }

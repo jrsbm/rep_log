@@ -6,9 +6,19 @@ import '../../data/database.dart';
 import '../../data/providers.dart';
 import '../../data/repositories/workout_repository.dart';
 import '../exercises/exercise_library_screen.dart';
+import '../common/confirm_dialog.dart';
 
 /// 100.0 -> "100", 82.5 -> "82.5"
 String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : '$v';
+
+/// Opens a workout; when you come back, removes it if nothing was logged.
+Future<void> openWorkout(
+    BuildContext context, WidgetRef ref, int workoutId) async {
+  final repo = ref.read(workoutRepositoryProvider);
+  await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => WorkoutScreen(workoutId: workoutId)));
+  await repo.deleteWorkoutIfEmpty(workoutId);
+}
 
 class WorkoutScreen extends ConsumerWidget {
   const WorkoutScreen({super.key, required this.workoutId});
@@ -24,6 +34,21 @@ class WorkoutScreen extends ConsumerWidget {
         title: Text(workout == null
             ? 'Workout'
             : DateFormat('EEE d MMM').format(workout.date)),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_calendar),
+            tooltip: 'Change date',
+            onPressed: workout == null
+                ? null
+                : () => _changeDate(context, ref, workout),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (_) => _deleteWorkout(context, ref),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'delete', child: Text('Delete workout')),
+            ],
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _addExercise(context, ref),
@@ -62,9 +87,36 @@ class WorkoutScreen extends ConsumerWidget {
       ),
     );
     if (!context.mounted) return;
-    ref.invalidate(exerciseSearchProvider); // clear leftover search text
     if (picked == null) return;
     await ref.read(workoutRepositoryProvider).addExercise(workoutId, picked.id);
+  }
+
+    Future<void> _changeDate(
+      BuildContext context, WidgetRef ref, Workout workout) async {
+    final repo = ref.read(workoutRepositoryProvider);
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: workout.date.isAfter(now) ? now : workout.date,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (picked == null) return;
+    final d = workout.date; // keep the time of day
+    await repo.updateWorkoutDate(
+        workoutId, DateTime(picked.year, picked.month, picked.day, d.hour, d.minute));
+  }
+
+  Future<void> _deleteWorkout(BuildContext context, WidgetRef ref) async {
+    final repo = ref.read(workoutRepositoryProvider);
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete this workout?',
+      message: 'All its exercises and sets will be deleted.',
+    );
+    if (!ok || !context.mounted) return;
+    Navigator.of(context).pop();
+    await repo.deleteWorkout(workoutId);
   }
 }
 

@@ -13,19 +13,11 @@ final exerciseRepositoryProvider = Provider<ExerciseRepository>(
   (ref) => ExerciseRepository(ref.watch(databaseProvider)),
 );
 
-class SearchQuery extends Notifier<String> {
-  @override
-  String build() => '';
-  void set(String value) => state = value;
-}
-
-final exerciseSearchProvider =
-    NotifierProvider<SearchQuery, String>(SearchQuery.new);
-
-final exercisesProvider = StreamProvider<List<Exercise>>((ref) {
-  final query = ref.watch(exerciseSearchProvider);
-  return ref.watch(exerciseRepositoryProvider).watchAll(query: query);
-});
+final exercisesProvider =
+    StreamProvider.autoDispose.family<List<Exercise>, String>(
+  (ref, query) =>
+      ref.watch(exerciseRepositoryProvider).watchAll(query: query),
+);
 
 final workoutRepositoryProvider = Provider<WorkoutRepository>(
   (ref) => WorkoutRepository(ref.watch(databaseProvider)),
@@ -35,8 +27,12 @@ final todaysWorkoutProvider = StreamProvider<Workout?>(
   (ref) => ref.watch(workoutRepositoryProvider).watchWorkoutOn(DateTime.now()),
 );
 
-final workoutProvider = StreamProvider.family<Workout, int>(
+final workoutProvider = StreamProvider.family<Workout?, int>(
   (ref, id) => ref.watch(workoutRepositoryProvider).watchWorkout(id),
+);
+
+final workoutSummariesProvider = StreamProvider<List<WorkoutSummary>>(
+  (ref) => ref.watch(workoutRepositoryProvider).watchSummaries(),
 );
 
 final loggedExercisesProvider =
