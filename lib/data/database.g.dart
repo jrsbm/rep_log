@@ -924,6 +924,16 @@ class $SetEntriesTable extends SetEntries
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _rpeMeta = const VerificationMeta('rpe');
+  @override
+  late final GeneratedColumn<double> rpe = GeneratedColumn<double>(
+    'rpe',
+    aliasedName,
+    true,
+    check: () => ComparableExpr(rpe).isBetweenValues(1, 10),
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _noteMeta = const VerificationMeta('note');
   @override
   late final GeneratedColumn<String> note = GeneratedColumn<String>(
@@ -940,6 +950,7 @@ class $SetEntriesTable extends SetEntries
     setNumber,
     weight,
     reps,
+    rpe,
     note,
   ];
   @override
@@ -992,6 +1003,12 @@ class $SetEntriesTable extends SetEntries
     } else if (isInserting) {
       context.missing(_repsMeta);
     }
+    if (data.containsKey('rpe')) {
+      context.handle(
+        _rpeMeta,
+        rpe.isAcceptableOrUnknown(data['rpe']!, _rpeMeta),
+      );
+    }
     if (data.containsKey('note')) {
       context.handle(
         _noteMeta,
@@ -1027,6 +1044,10 @@ class $SetEntriesTable extends SetEntries
         DriftSqlType.int,
         data['${effectivePrefix}reps'],
       )!,
+      rpe: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}rpe'],
+      ),
       note: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}note'],
@@ -1046,6 +1067,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
   final int setNumber;
   final double weight;
   final int reps;
+  final double? rpe;
   final String? note;
   const SetEntry({
     required this.id,
@@ -1053,6 +1075,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
     required this.setNumber,
     required this.weight,
     required this.reps,
+    this.rpe,
     this.note,
   });
   @override
@@ -1063,6 +1086,9 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
     map['set_number'] = Variable<int>(setNumber);
     map['weight'] = Variable<double>(weight);
     map['reps'] = Variable<int>(reps);
+    if (!nullToAbsent || rpe != null) {
+      map['rpe'] = Variable<double>(rpe);
+    }
     if (!nullToAbsent || note != null) {
       map['note'] = Variable<String>(note);
     }
@@ -1076,6 +1102,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
       setNumber: Value(setNumber),
       weight: Value(weight),
       reps: Value(reps),
+      rpe: rpe == null && nullToAbsent ? const Value.absent() : Value(rpe),
       note: note == null && nullToAbsent ? const Value.absent() : Value(note),
     );
   }
@@ -1091,6 +1118,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
       setNumber: serializer.fromJson<int>(json['setNumber']),
       weight: serializer.fromJson<double>(json['weight']),
       reps: serializer.fromJson<int>(json['reps']),
+      rpe: serializer.fromJson<double?>(json['rpe']),
       note: serializer.fromJson<String?>(json['note']),
     );
   }
@@ -1103,6 +1131,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
       'setNumber': serializer.toJson<int>(setNumber),
       'weight': serializer.toJson<double>(weight),
       'reps': serializer.toJson<int>(reps),
+      'rpe': serializer.toJson<double?>(rpe),
       'note': serializer.toJson<String?>(note),
     };
   }
@@ -1113,6 +1142,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
     int? setNumber,
     double? weight,
     int? reps,
+    Value<double?> rpe = const Value.absent(),
     Value<String?> note = const Value.absent(),
   }) => SetEntry(
     id: id ?? this.id,
@@ -1120,6 +1150,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
     setNumber: setNumber ?? this.setNumber,
     weight: weight ?? this.weight,
     reps: reps ?? this.reps,
+    rpe: rpe.present ? rpe.value : this.rpe,
     note: note.present ? note.value : this.note,
   );
   SetEntry copyWithCompanion(SetEntriesCompanion data) {
@@ -1131,6 +1162,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
       setNumber: data.setNumber.present ? data.setNumber.value : this.setNumber,
       weight: data.weight.present ? data.weight.value : this.weight,
       reps: data.reps.present ? data.reps.value : this.reps,
+      rpe: data.rpe.present ? data.rpe.value : this.rpe,
       note: data.note.present ? data.note.value : this.note,
     );
   }
@@ -1143,6 +1175,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
           ..write('setNumber: $setNumber, ')
           ..write('weight: $weight, ')
           ..write('reps: $reps, ')
+          ..write('rpe: $rpe, ')
           ..write('note: $note')
           ..write(')'))
         .toString();
@@ -1150,7 +1183,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
 
   @override
   int get hashCode =>
-      Object.hash(id, workoutExerciseId, setNumber, weight, reps, note);
+      Object.hash(id, workoutExerciseId, setNumber, weight, reps, rpe, note);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1160,6 +1193,7 @@ class SetEntry extends DataClass implements Insertable<SetEntry> {
           other.setNumber == this.setNumber &&
           other.weight == this.weight &&
           other.reps == this.reps &&
+          other.rpe == this.rpe &&
           other.note == this.note);
 }
 
@@ -1169,6 +1203,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
   final Value<int> setNumber;
   final Value<double> weight;
   final Value<int> reps;
+  final Value<double?> rpe;
   final Value<String?> note;
   const SetEntriesCompanion({
     this.id = const Value.absent(),
@@ -1176,6 +1211,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
     this.setNumber = const Value.absent(),
     this.weight = const Value.absent(),
     this.reps = const Value.absent(),
+    this.rpe = const Value.absent(),
     this.note = const Value.absent(),
   });
   SetEntriesCompanion.insert({
@@ -1184,6 +1220,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
     required int setNumber,
     required double weight,
     required int reps,
+    this.rpe = const Value.absent(),
     this.note = const Value.absent(),
   }) : workoutExerciseId = Value(workoutExerciseId),
        setNumber = Value(setNumber),
@@ -1195,6 +1232,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
     Expression<int>? setNumber,
     Expression<double>? weight,
     Expression<int>? reps,
+    Expression<double>? rpe,
     Expression<String>? note,
   }) {
     return RawValuesInsertable({
@@ -1203,6 +1241,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
       if (setNumber != null) 'set_number': setNumber,
       if (weight != null) 'weight': weight,
       if (reps != null) 'reps': reps,
+      if (rpe != null) 'rpe': rpe,
       if (note != null) 'note': note,
     });
   }
@@ -1213,6 +1252,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
     Value<int>? setNumber,
     Value<double>? weight,
     Value<int>? reps,
+    Value<double?>? rpe,
     Value<String?>? note,
   }) {
     return SetEntriesCompanion(
@@ -1221,6 +1261,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
       setNumber: setNumber ?? this.setNumber,
       weight: weight ?? this.weight,
       reps: reps ?? this.reps,
+      rpe: rpe ?? this.rpe,
       note: note ?? this.note,
     );
   }
@@ -1243,6 +1284,9 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
     if (reps.present) {
       map['reps'] = Variable<int>(reps.value);
     }
+    if (rpe.present) {
+      map['rpe'] = Variable<double>(rpe.value);
+    }
     if (note.present) {
       map['note'] = Variable<String>(note.value);
     }
@@ -1257,6 +1301,7 @@ class SetEntriesCompanion extends UpdateCompanion<SetEntry> {
           ..write('setNumber: $setNumber, ')
           ..write('weight: $weight, ')
           ..write('reps: $reps, ')
+          ..write('rpe: $rpe, ')
           ..write('note: $note')
           ..write(')'))
         .toString();
@@ -2320,6 +2365,7 @@ typedef $$SetEntriesTableCreateCompanionBuilder = SetEntriesCompanion Function({
   required int setNumber,
   required double weight,
   required int reps,
+  Value<double?> rpe,
   Value<String?> note,
 });
 typedef $$SetEntriesTableUpdateCompanionBuilder = SetEntriesCompanion Function({
@@ -2328,6 +2374,7 @@ typedef $$SetEntriesTableUpdateCompanionBuilder = SetEntriesCompanion Function({
   Value<int> setNumber,
   Value<double> weight,
   Value<int> reps,
+  Value<double?> rpe,
   Value<String?> note,
 });
 
@@ -2380,6 +2427,11 @@ class $$SetEntriesTableFilterComposer
 
   ColumnFilters<int> get reps => $composableBuilder(
     column: $table.reps,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get rpe => $composableBuilder(
+    column: $table.rpe,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2441,6 +2493,11 @@ class $$SetEntriesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get rpe => $composableBuilder(
+    column: $table.rpe,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get note => $composableBuilder(
     column: $table.note,
     builder: (column) => ColumnOrderings(column),
@@ -2490,6 +2547,9 @@ class $$SetEntriesTableAnnotationComposer
 
   GeneratedColumn<int> get reps =>
       $composableBuilder(column: $table.reps, builder: (column) => column);
+
+  GeneratedColumn<double> get rpe =>
+      $composableBuilder(column: $table.rpe, builder: (column) => column);
 
   GeneratedColumn<String> get note =>
       $composableBuilder(column: $table.note, builder: (column) => column);
@@ -2551,6 +2611,7 @@ class $$SetEntriesTableTableManager
                 Value<int> setNumber = const Value.absent(),
                 Value<double> weight = const Value.absent(),
                 Value<int> reps = const Value.absent(),
+                Value<double?> rpe = const Value.absent(),
                 Value<String?> note = const Value.absent(),
               }) => SetEntriesCompanion(
                 id: id,
@@ -2558,6 +2619,7 @@ class $$SetEntriesTableTableManager
                 setNumber: setNumber,
                 weight: weight,
                 reps: reps,
+                rpe: rpe,
                 note: note,
               ),
           createCompanionCallback:
@@ -2567,6 +2629,7 @@ class $$SetEntriesTableTableManager
                 required int setNumber,
                 required double weight,
                 required int reps,
+                Value<double?> rpe = const Value.absent(),
                 Value<String?> note = const Value.absent(),
               }) => SetEntriesCompanion.insert(
                 id: id,
@@ -2574,6 +2637,7 @@ class $$SetEntriesTableTableManager
                 setNumber: setNumber,
                 weight: weight,
                 reps: reps,
+                rpe: rpe,
                 note: note,
               ),
           withReferenceMapper: (p0) => p0
