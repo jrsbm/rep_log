@@ -1,9 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'features/exercises/exercise_library_screen.dart';
 
-void main() {
-  runApp(const ProviderScope(child: RepLogApp()));
-}
+void main() => runApp(const ProviderScope(child: RepLogApp()));
 
 class RepLogApp extends StatelessWidget {
   const RepLogApp({super.key});
