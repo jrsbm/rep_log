@@ -10,6 +10,15 @@ class LoggedExercise {
   final List<SetEntry> sets = [];
 }
 
+/// One row in the history list.
+class WorkoutSummary {
+  WorkoutSummary(this.workout);
+  final Workout workout;
+  final List<String> exerciseNames = [];
+  int setCount = 0;
+  double volume = 0; // sum of weight × reps, in kg
+}
+
 class WorkoutRepository {
   WorkoutRepository(this._db);
   final AppDatabase _db;
@@ -18,8 +27,9 @@ class WorkoutRepository {
       .into(_db.workouts)
       .insert(WorkoutsCompanion.insert(date: date ?? DateTime.now()));
 
-  Stream<Workout> watchWorkout(int id) =>
-      (_db.select(_db.workouts)..where((w) => w.id.equals(id))).watchSingle();
+  Stream<Workout?> watchWorkout(int id) => (_db.select(_db.workouts)
+      ..where((w) => w.id.equals(id)))
+    .watchSingleOrNull();
 
   /// The most recent workout on the given calendar day, if any.
   Stream<Workout?> watchWorkoutOn(DateTime day) {
@@ -157,5 +167,62 @@ class WorkoutRepository {
           ..where((s) => s.workoutExerciseId.equals(weId))
           ..orderBy([(s) => OrderingTerm.asc(s.setNumber)]))
         .get();
+  }
+
+  /// All workouts, newest first, with exercise names and totals.
+  Stream<List<WorkoutSummary>> watchSummaries() {
+    final w = _db.workouts;
+    final we = _db.workoutExercises;
+    final s = _db.setEntries;
+    final query = _db.select(w).join([
+      leftOuterJoin(we, we.workoutId.equalsExp(w.id)),
+      leftOuterJoin(_db.exercises, _db.exercises.id.equalsExp(we.exerciseId)),
+      leftOuterJoin(s, s.workoutExerciseId.equalsExp(we.id)),
+    ])
+      ..orderBy([
+        OrderingTerm.desc(w.date),
+        OrderingTerm.desc(w.id),
+        OrderingTerm.asc(we.position),
+      ]);
+
+    return query.watch().map((rows) {
+      final byId = <int, WorkoutSummary>{};
+      final seenEntries = <int>{};
+      for (final row in rows) {
+        final workout = row.readTable(w);
+        final summary =
+            byId.putIfAbsent(workout.id, () => WorkoutSummary(workout));
+
+        final entry = row.readTableOrNull(we);
+        if (entry != null && seenEntries.add(entry.id)) {
+          final exercise = row.readTableOrNull(_db.exercises);
+          if (exercise != null) summary.exerciseNames.add(exercise.name);
+        }
+
+        final set = row.readTableOrNull(s);
+        if (set != null) {
+          summary.setCount++;
+          summary.volume += set.weight * set.reps;
+        }
+      }
+      return byId.values.toList();
+    });
+  }
+
+  Future<void> updateWorkoutDate(int id, DateTime date) =>
+      (_db.update(_db.workouts)..where((w) => w.id.equals(id)))
+          .write(WorkoutsCompanion(date: Value(date)));
+
+  /// Deletes the workout; its exercises and sets go with it (cascade).
+  Future<void> deleteWorkout(int id) =>
+      (_db.delete(_db.workouts)..where((w) => w.id.equals(id))).go();
+
+  /// Deletes the workout only if it has no exercises.
+  Future<void> deleteWorkoutIfEmpty(int id) async {
+    final entries = await (_db.select(_db.workoutExercises)
+          ..where((w) => w.workoutId.equals(id))
+          ..limit(1))
+        .get();
+    if (entries.isEmpty) await deleteWorkout(id);
   }
 }

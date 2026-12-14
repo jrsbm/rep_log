@@ -1,0 +1,131 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/providers.dart';
+import '../../data/repositories/workout_repository.dart';
+import '../common/confirm_dialog.dart';
+import '../workout/workout_screen.dart';
+
+class HistoryScreen extends ConsumerWidget {
+  const HistoryScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final summaries = ref.watch(workoutSummariesProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('History')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _addPast(context, ref),
+        icon: const Icon(Icons.add),
+        label: const Text('Add past workout'),
+      ),
+      body: summaries.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text('Something went wrong: $e')),
+        data: (list) {
+          if (list.isEmpty) {
+            return const Center(
+              child: Text('No workouts yet.\nLog one and it will show up here.',
+                  textAlign: TextAlign.center),
+            );
+          }
+          final rows = <Widget>[];
+          String? currentMonth;
+          for (final s in list) {
+            final month = DateFormat('MMMM yyyy').format(s.workout.date);
+            if (month != currentMonth) {
+              currentMonth = month;
+              rows.add(_MonthHeader(month));
+            }
+            rows.add(_WorkoutTile(key: ValueKey(s.workout.id), summary: s));
+          }
+          return ListView(
+              padding: const EdgeInsets.only(bottom: 88), children: rows);
+        },
+      ),
+    );
+  }
+
+  Future<void> _addPast(BuildContext context, WidgetRef ref) async {
+    final repo = ref.read(workoutRepositoryProvider);
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (picked == null || !context.mounted) return;
+    final date = DateTime(picked.year, picked.month, picked.day, now.hour, now.minute);
+    final id = await repo.createWorkout(date);
+    if (!context.mounted) return;
+    await openWorkout(context, ref, id);
+  }
+}
+
+class _MonthHeader extends StatelessWidget {
+  const _MonthHeader(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+        child: Text(
+          title.toUpperCase(),
+          style: Theme.of(context)
+              .textTheme
+              .labelLarge
+              ?.copyWith(color: Theme.of(context).colorScheme.primary),
+        ),
+      );
+}
+
+class _WorkoutTile extends ConsumerWidget {
+  const _WorkoutTile({super.key, required this.summary});
+  final WorkoutSummary summary;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final w = summary.workout;
+    final names = summary.exerciseNames;
+    final shown = names.take(3).join(', ');
+    final extra = names.length > 3 ? ' +${names.length - 3}' : '';
+    final stats = summary.setCount == 0
+        ? null
+        : '${summary.setCount} sets · '
+            '${NumberFormat.decimalPattern().format(summary.volume.round())} kg';
+
+    return ListTile(
+      title: Text(DateFormat('EEE d MMM').format(w.date)),
+      isThreeLine: stats != null,
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(names.isEmpty ? 'Empty workout' : '$shown$extra',
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+          if (stats != null) Text(stats, style: theme.textTheme.bodySmall),
+        ],
+      ),
+      trailing: PopupMenuButton<String>(
+        onSelected: (_) => _delete(context, ref),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'delete', child: Text('Delete workout')),
+        ],
+      ),
+      onTap: () => openWorkout(context, ref, w.id),
+    );
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final repo = ref.read(workoutRepositoryProvider);
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete this workout?',
+      message: 'All its exercises and sets will be deleted.',
+    );
+    if (ok) await repo.deleteWorkout(summary.workout.id);
+  }
+}
