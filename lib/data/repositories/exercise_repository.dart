@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import '../database.dart';
+import '../search_utils.dart';
 
 const muscleGroups = ['Chest', 'Back', 'Shoulders', 'Legs', 'Biceps', 'Triceps', 'Core'];
 
@@ -17,12 +18,14 @@ class ExerciseRepository {
   /// Live list, sorted by muscle group then name, filtered by search text.
   Stream<List<Exercise>> watchAll({String query = ''}) {
     final q = _db.select(_db.exercises)
-      ..where((e) => e.name.like('%${query.trim()}%'))
       ..orderBy([
         (e) => OrderingTerm.asc(e.muscleGroup),
         (e) => OrderingTerm.asc(e.name),
       ]);
-    return q.watch();
+    return q.watch().map(
+      (rows) =>
+          rows.where((e) => matchesExerciseQuery(e.name, query)).toList(),
+    );
   }
 
   Future<void> addCustom(String name, String muscleGroup) async {
