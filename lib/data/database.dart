@@ -4,6 +4,8 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'seed_exercises.dart';
+
 part 'database.g.dart';
 
 class Exercises extends Table {
@@ -32,8 +34,10 @@ class SetEntries extends Table {
   IntColumn get workoutExerciseId => integer()
       .references(WorkoutExercises, #id, onDelete: KeyAction.cascade)();
   IntColumn get setNumber => integer()();
-  RealColumn get weight => real()();   // stored in kg; convert for display
+  RealColumn get weight => real()(); // stored in kg; convert for display
   IntColumn get reps => integer()();
+  RealColumn get rpe =>
+      real().nullable().check(rpe.isBetweenValues(1, 10))(); // optional, 1-10
   TextColumn get note => text().nullable()();
 }
 
@@ -41,11 +45,18 @@ class SetEntries extends Table {
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
 
+  /// For tests: pass an in-memory executor.
+  AppDatabase.forTesting(super.executor);
+
   @override
   int get schemaVersion => 1;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          await m.createAll();
+          await seedExercises(this);
+        },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
         },
