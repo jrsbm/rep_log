@@ -4,8 +4,8 @@ import 'database.dart';
 const _seed = <String, List<String>>{
   'Chest': ['Bench Press', 'Incline Bench Press', 'Dumbbell Press', 'Incline Dumbbell Press',
             'Chest Press Machine', 'Incline Press Machine', 'Smith Machine Bench Press',
-            'Low to High Cable Fly', 'High to Low Cable Fly', 'Cable Crossover', 'Pec Fly Machine'
-            'Push Up', 'Dip'],
+            'Low to High Cable Fly', 'High to Low Cable Fly', 'Cable Crossover', 'Pec Fly Machine',
+            'Push-Up', 'Dip'],
   'Back': ['Barbell Row', 'Dumbbell Row', 'Seated Cable Row', 'T-Bar Row', 'Humble Row', 'Row Machine', 'Low Row Machine',
            'Pull-Up', 'Chin up', 'Pulldown', 'Single Arm Pulldown',
            'Face Pull', 'Lat Pull Over', 'Shrug', 'Hyperextension', 'Y Raise'],
