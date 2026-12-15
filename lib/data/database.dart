@@ -13,6 +13,10 @@ class Exercises extends Table {
   TextColumn get name => text().unique()();
   TextColumn get muscleGroup => text()();
   BoolColumn get isCustom => boolean().withDefault(const Constant(false))();
+  TextColumn get trackingType =>
+      text().withDefault(const Constant('weightReps'))();
+  BoolColumn get isUnilateral => boolean().withDefault(const Constant(false))();
+  TextColumn get notes => text().nullable()();
 }
 
 class Workouts extends Table {
@@ -27,6 +31,7 @@ class WorkoutExercises extends Table {
       integer().references(Workouts, #id, onDelete: KeyAction.cascade)();
   IntColumn get exerciseId => integer().references(Exercises, #id)();
   IntColumn get position => integer()();
+  TextColumn get note => text().nullable()();
 }
 
 class SetEntries extends Table {
@@ -34,8 +39,11 @@ class SetEntries extends Table {
   IntColumn get workoutExerciseId => integer()
       .references(WorkoutExercises, #id, onDelete: KeyAction.cascade)();
   IntColumn get setNumber => integer()();
-  RealColumn get weight => real()(); // stored in kg; convert for display
-  IntColumn get reps => integer()();
+  RealColumn get weight => real().nullable()(); // kg
+  IntColumn get reps => integer().nullable()();
+  IntColumn get durationSeconds => integer().nullable()();
+  RealColumn get distanceMeters => real().nullable()();
+  TextColumn get side => text().nullable()();
   RealColumn get rpe =>
       real().nullable().check(rpe.isBetweenValues(1, 10))(); // optional, 1-10
   TextColumn get note => text().nullable()();

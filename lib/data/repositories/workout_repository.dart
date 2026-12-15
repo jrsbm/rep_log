@@ -1,6 +1,23 @@
 import 'dart:math';
 import 'package:drift/drift.dart';
 import '../database.dart';
+import '../exercise_types.dart';
+
+/// The values of one set, as entered in the editor.
+class SetValues {
+  const SetValues({
+    this.weight,
+    this.reps,
+    this.durationSeconds,
+    this.distanceMeters,
+    this.rpe,
+  });
+  final double? weight;
+  final int? reps;
+  final int? durationSeconds;
+  final double? distanceMeters;
+  final double? rpe;
+}
 
 /// One exercise within a workout, with its sets in order.
 class LoggedExercise {
@@ -16,7 +33,7 @@ class WorkoutSummary {
   final Workout workout;
   final List<String> exerciseNames = [];
   int setCount = 0;
-  double volume = 0; // sum of weight × reps, in kg
+  double volume = 0; // sum of weight × reps in kg (assisted sets excluded)
 }
 
 class WorkoutRepository {
@@ -28,8 +45,8 @@ class WorkoutRepository {
       .insert(WorkoutsCompanion.insert(date: date ?? DateTime.now()));
 
   Stream<Workout?> watchWorkout(int id) => (_db.select(_db.workouts)
-      ..where((w) => w.id.equals(id)))
-    .watchSingleOrNull();
+        ..where((w) => w.id.equals(id)))
+      .watchSingleOrNull();
 
   /// The most recent workout on the given calendar day, if any.
   Stream<Workout?> watchWorkoutOn(DateTime day) {
@@ -41,6 +58,50 @@ class WorkoutRepository {
       ..orderBy([(w) => OrderingTerm.desc(w.date)])
       ..limit(1);
     return q.watch().map((rows) => rows.isEmpty ? null : rows.first);
+  }
+
+  /// All workouts, newest first, with exercise names and totals.
+  Stream<List<WorkoutSummary>> watchSummaries() {
+    final w = _db.workouts;
+    final we = _db.workoutExercises;
+    final s = _db.setEntries;
+    final query = _db.select(w).join([
+      leftOuterJoin(we, we.workoutId.equalsExp(w.id)),
+      leftOuterJoin(_db.exercises, _db.exercises.id.equalsExp(we.exerciseId)),
+      leftOuterJoin(s, s.workoutExerciseId.equalsExp(we.id)),
+    ])
+      ..orderBy([
+        OrderingTerm.desc(w.date),
+        OrderingTerm.desc(w.id),
+        OrderingTerm.asc(we.position),
+      ]);
+
+    return query.watch().map((rows) {
+      final byId = <int, WorkoutSummary>{};
+      final seenEntries = <int>{};
+      for (final row in rows) {
+        final workout = row.readTable(w);
+        final summary =
+            byId.putIfAbsent(workout.id, () => WorkoutSummary(workout));
+        final exercise = row.readTableOrNull(_db.exercises);
+
+        final entry = row.readTableOrNull(we);
+        if (entry != null && seenEntries.add(entry.id) && exercise != null) {
+          summary.exerciseNames.add(exercise.name);
+        }
+
+        final set = row.readTableOrNull(s);
+        if (set != null) {
+          summary.setCount++;
+          if (set.weight != null &&
+              set.reps != null &&
+              exercise?.type != TrackingType.assistedReps) {
+            summary.volume += set.weight! * set.reps!;
+          }
+        }
+      }
+      return byId.values.toList();
+    });
   }
 
   /// Exercises of a workout with their sets. One joined query, so the stream
@@ -56,6 +117,7 @@ class WorkoutRepository {
       ..orderBy([
         OrderingTerm.asc(we.position),
         OrderingTerm.asc(_db.setEntries.setNumber),
+        OrderingTerm.asc(_db.setEntries.id),
       ]);
 
     return query.watch().map((rows) {
@@ -88,39 +150,74 @@ class WorkoutRepository {
             ..where((w) => w.id.equals(workoutExerciseId)))
           .go();
 
+  /// Sets the note of an exercise within a workout. Empty clears it.
+  Future<void> updateExerciseNote(int workoutExerciseId, String? note) {
+    final trimmed = note?.trim();
+    return (_db.update(_db.workoutExercises)
+          ..where((w) => w.id.equals(workoutExerciseId)))
+        .write(WorkoutExercisesCompanion(
+      note: Value(trimmed == null || trimmed.isEmpty ? null : trimmed),
+    ));
+  }
+
+  /// Adds a set. Sets are numbered per side, so left 1, 2, 3 and right 1, 2, 3.
   Future<void> addSet(
     int workoutExerciseId, {
-    required double weight,
-    required int reps,
+    double? weight,
+    int? reps,
+    int? durationSeconds,
+    double? distanceMeters,
     double? rpe,
+    Side? side,
     String? note,
   }) {
     return _db.transaction(() async {
+      final sideMatch = side == null
+          ? _db.setEntries.side.isNull()
+          : _db.setEntries.side.equals(side.name);
       final existing = await (_db.select(_db.setEntries)
-            ..where((s) => s.workoutExerciseId.equals(workoutExerciseId)))
+            ..where((s) =>
+                s.workoutExerciseId.equals(workoutExerciseId) & sideMatch))
           .get();
-      final next =
-          existing.isEmpty ? 1 : existing.map((s) => s.setNumber).reduce(max) + 1;
+      final next = existing.isEmpty
+          ? 1
+          : existing.map((s) => s.setNumber).reduce(max) + 1;
+
       await _db.into(_db.setEntries).insert(SetEntriesCompanion.insert(
             workoutExerciseId: workoutExerciseId,
             setNumber: next,
-            weight: weight,
-            reps: reps,
-            rpe: Value.absentIfNull(rpe),
-            note: Value.absentIfNull(note),
+            weight: Value(weight),
+            reps: Value(reps),
+            durationSeconds: Value(durationSeconds),
+            distanceMeters: Value(distanceMeters),
+            rpe: Value(rpe),
+            side: Value(side?.name),
+            note: Value(note),
           ));
     });
   }
 
-  Future<void> updateSet(int setId,
-      {required double weight, required int reps, double? rpe}) {
+  /// Replaces the values of a set (null clears a value).
+  Future<void> updateSet(
+    int setId, {
+    double? weight,
+    int? reps,
+    int? durationSeconds,
+    double? distanceMeters,
+    double? rpe,
+  }) {
     return (_db.update(_db.setEntries)..where((s) => s.id.equals(setId))).write(
       SetEntriesCompanion(
-          weight: Value(weight), reps: Value(reps), rpe: Value(rpe)),
+        weight: Value(weight),
+        reps: Value(reps),
+        durationSeconds: Value(durationSeconds),
+        distanceMeters: Value(distanceMeters),
+        rpe: Value(rpe),
+      ),
     );
   }
 
-  /// Deletes a set and renumbers the rest so numbers stay 1, 2, 3...
+  /// Deletes a set and renumbers the remaining sets of the same side.
   Future<void> deleteSet(int setId) {
     return _db.transaction(() async {
       final set = await (_db.select(_db.setEntries)
@@ -129,8 +226,12 @@ class WorkoutRepository {
       if (set == null) return;
       await (_db.delete(_db.setEntries)..where((s) => s.id.equals(setId))).go();
 
+      final sideMatch = set.side == null
+          ? _db.setEntries.side.isNull()
+          : _db.setEntries.side.equals(set.side!);
       final rest = await (_db.select(_db.setEntries)
-            ..where((s) => s.workoutExerciseId.equals(set.workoutExerciseId))
+            ..where((s) =>
+                s.workoutExerciseId.equals(set.workoutExerciseId) & sideMatch)
             ..orderBy([(s) => OrderingTerm.asc(s.setNumber)]))
           .get();
       for (var i = 0; i < rest.length; i++) {
@@ -165,48 +266,11 @@ class WorkoutRepository {
     final weId = row.readTable(we).id;
     return (_db.select(_db.setEntries)
           ..where((s) => s.workoutExerciseId.equals(weId))
-          ..orderBy([(s) => OrderingTerm.asc(s.setNumber)]))
+          ..orderBy([
+            (s) => OrderingTerm.asc(s.setNumber),
+            (s) => OrderingTerm.asc(s.id),
+          ]))
         .get();
-  }
-
-  /// All workouts, newest first, with exercise names and totals.
-  Stream<List<WorkoutSummary>> watchSummaries() {
-    final w = _db.workouts;
-    final we = _db.workoutExercises;
-    final s = _db.setEntries;
-    final query = _db.select(w).join([
-      leftOuterJoin(we, we.workoutId.equalsExp(w.id)),
-      leftOuterJoin(_db.exercises, _db.exercises.id.equalsExp(we.exerciseId)),
-      leftOuterJoin(s, s.workoutExerciseId.equalsExp(we.id)),
-    ])
-      ..orderBy([
-        OrderingTerm.desc(w.date),
-        OrderingTerm.desc(w.id),
-        OrderingTerm.asc(we.position),
-      ]);
-
-    return query.watch().map((rows) {
-      final byId = <int, WorkoutSummary>{};
-      final seenEntries = <int>{};
-      for (final row in rows) {
-        final workout = row.readTable(w);
-        final summary =
-            byId.putIfAbsent(workout.id, () => WorkoutSummary(workout));
-
-        final entry = row.readTableOrNull(we);
-        if (entry != null && seenEntries.add(entry.id)) {
-          final exercise = row.readTableOrNull(_db.exercises);
-          if (exercise != null) summary.exerciseNames.add(exercise.name);
-        }
-
-        final set = row.readTableOrNull(s);
-        if (set != null) {
-          summary.setCount++;
-          summary.volume += set.weight * set.reps;
-        }
-      }
-      return byId.values.toList();
-    });
   }
 
   Future<void> updateWorkoutDate(int id, DateTime date) =>
