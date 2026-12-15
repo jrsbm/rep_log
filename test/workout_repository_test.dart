@@ -2,6 +2,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rep_log/data/database.dart'; // adjust package name
 import 'package:rep_log/data/repositories/workout_repository.dart';
+import 'package:rep_log/data/exercise_types.dart';
+import 'package:rep_log/data/repositories/exercise_repository.dart';
 
 void main() {
   late AppDatabase db;
@@ -151,5 +153,90 @@ void main() {
     expect((await repo.watchWorkout(w).first)!.date, DateTime(2026, 4, 28, 10, 30));
     expect(await repo.watchWorkoutOn(DateTime(2026, 4, 28)).first, isNotNull);
     expect(await repo.watchWorkoutOn(DateTime(2026, 5, 1)).first, isNull);
+  });
+
+  test('left and right sets are numbered separately', () async {
+    final w = await repo.createWorkout();
+    final we = await repo.addExercise(w, benchId);
+    await repo.addSet(we, weight: 20, reps: 8, side: Side.left);
+    await repo.addSet(we, weight: 20, reps: 8, side: Side.right);
+    await repo.addSet(we, weight: 22.5, reps: 6, side: Side.left);
+
+    final sets = (await repo.watchLoggedExercises(w).first).first.sets;
+    expect(sets.where((s) => s.sideEnum == Side.left).map((s) => s.setNumber),
+        [1, 2]);
+    expect(sets.where((s) => s.sideEnum == Side.right).map((s) => s.setNumber),
+        [1]);
+  });
+
+  test('deleting a set renumbers only its own side', () async {
+    final w = await repo.createWorkout();
+    final we = await repo.addExercise(w, benchId);
+    await repo.addSet(we, weight: 20, reps: 8, side: Side.left);
+    await repo.addSet(we, weight: 20, reps: 7, side: Side.left);
+    await repo.addSet(we, weight: 20, reps: 8, side: Side.right);
+
+    var sets = (await repo.watchLoggedExercises(w).first).first.sets;
+    await repo.deleteSet(sets.firstWhere((s) => s.sideEnum == Side.left).id);
+
+    sets = (await repo.watchLoggedExercises(w).first).first.sets;
+    final left = sets.where((s) => s.sideEnum == Side.left).single;
+    expect(left.setNumber, 1);
+    expect(left.reps, 7);
+    expect(sets.where((s) => s.sideEnum == Side.right).single.setNumber, 1);
+  });
+
+  test('time and distance sets are stored without weight or reps', () async {
+    final w = await repo.createWorkout();
+    final we = await repo.addExercise(w, benchId);
+    await repo.addSet(we, durationSeconds: 1800, distanceMeters: 5000);
+
+    final set = (await repo.watchLoggedExercises(w).first).first.sets.single;
+    expect(set.weight, isNull);
+    expect(set.reps, isNull);
+    expect(set.durationSeconds, 1800);
+    expect(set.distanceMeters, 5000);
+  });
+
+  test('assisted sets do not count towards history volume', () async {
+    await ExerciseRepository(db)
+        .addCustom('Assisted Pull-Up', 'Back', type: TrackingType.assistedReps);
+    final assistedId = await idOf('Assisted Pull-Up');
+
+    final w = await repo.createWorkout();
+    final bench = await repo.addExercise(w, benchId);
+    final assisted = await repo.addExercise(w, assistedId);
+    await repo.addSet(bench, weight: 100, reps: 5);
+    await repo.addSet(assisted, weight: 30, reps: 5);
+
+    final summary = (await repo.watchSummaries().first).single;
+    expect(summary.setCount, 2);
+    expect(summary.volume, 500);
+  });
+
+  test('a note can be set and cleared per workout exercise', () async {
+    final w = await repo.createWorkout();
+    final we = await repo.addExercise(w, benchId);
+
+    await repo.updateExerciseNote(we, '  felt heavy  ');
+    expect((await repo.watchLoggedExercises(w).first).first.entry.note,
+        'felt heavy');
+
+    await repo.updateExerciseNote(we, '   ');
+    expect((await repo.watchLoggedExercises(w).first).first.entry.note, isNull);
+  });
+
+  test('exercise sessions group sets by workout, oldest first', () async {
+    final w1 = await workoutWithSets(DateTime(2026, 1, 1), benchId, [(100.0, 5)]);
+    final w2 = await workoutWithSets(
+        DateTime(2026, 2, 1), benchId, [(105.0, 5), (105.0, 4)]);
+    await workoutWithSets(DateTime(2026, 3, 1), squatId, [(140.0, 5)]);
+    final noSets = await repo.createWorkout(DateTime(2026, 4, 1));
+    await repo.addExercise(noSets, benchId); // no sets, so not a session
+
+    final sessions = await repo.watchExerciseSessions(benchId).first;
+
+    expect(sessions.map((s) => s.workoutId), [w1, w2]);
+    expect(sessions[1].sets.map((s) => s.reps), [5, 4]);
   });
 }

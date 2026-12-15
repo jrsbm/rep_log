@@ -5,6 +5,7 @@ import '../../data/database.dart';
 import '../../data/exercise_types.dart';
 import '../../data/providers.dart';
 import '../../data/repositories/exercise_repository.dart';
+import '../progress/exercise_progress_screen.dart';
 
 class ExerciseLibraryScreen extends ConsumerStatefulWidget {
   const ExerciseLibraryScreen({super.key, this.onSelect});
@@ -64,13 +65,23 @@ class _ExerciseLibraryScreenState extends ConsumerState<ExerciseLibraryScreen> {
               title: Text(ex.name),
               subtitle: _subtitle(ex),
               isThreeLine: (ex.notes ?? '').isNotEmpty,
-              trailing: ex.isCustom
-                  ? IconButton(
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onSelect == null && ex.type.hasSets)
+                    IconButton(
+                      icon: const Icon(Icons.show_chart),
+                      tooltip: 'Progress',
+                      onPressed: () => _openProgress(ex),
+                    ),
+                  if (ex.isCustom)
+                    IconButton(
                       icon: const Icon(Icons.delete_outline),
                       tooltip: 'Delete',
                       onPressed: () => _delete(ex),
-                    )
-                  : null,
+                    ),
+                ],
+              ),
               onTap: onSelect == null ? () => _edit(ex) : () => onSelect(ex),
             ));
           }
@@ -170,6 +181,11 @@ class _ExerciseLibraryScreenState extends ConsumerState<ExerciseLibraryScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+    void _openProgress(Exercise ex) {
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ExerciseProgressScreen(exercise: ex)));
   }
 }
 

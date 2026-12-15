@@ -47,3 +47,9 @@ final previousSetsProvider = FutureProvider.autoDispose
       .watch(workoutRepositoryProvider)
       .previousSets(args.exerciseId, args.workoutId),
 );
+
+final exerciseSessionsProvider =
+    StreamProvider.autoDispose.family<List<ExerciseSession>, int>(
+  (ref, exerciseId) =>
+      ref.watch(workoutRepositoryProvider).watchExerciseSessions(exerciseId),
+);
