@@ -36,6 +36,14 @@ class WorkoutSummary {
   double volume = 0; // sum of weight × reps in kg (assisted sets excluded)
 }
 
+/// All sets of one exercise in one workout (for progress tracking).
+class ExerciseSession {
+  ExerciseSession(this.workoutId, this.date);
+  final int workoutId;
+  final DateTime date;
+  final List<SetEntry> sets = [];
+}
+
 class WorkoutRepository {
   WorkoutRepository(this._db);
   final AppDatabase _db;
@@ -288,5 +296,32 @@ class WorkoutRepository {
           ..limit(1))
         .get();
     if (entries.isEmpty) await deleteWorkout(id);
+  }
+
+  /// Every workout in which this exercise has sets, oldest first.
+  Stream<List<ExerciseSession>> watchExerciseSessions(int exerciseId) {
+    final we = _db.workoutExercises;
+    final query = _db.select(_db.setEntries).join([
+      innerJoin(we, we.id.equalsExp(_db.setEntries.workoutExerciseId)),
+      innerJoin(_db.workouts, _db.workouts.id.equalsExp(we.workoutId)),
+    ])
+      ..where(we.exerciseId.equals(exerciseId))
+      ..orderBy([
+        OrderingTerm.asc(_db.workouts.date),
+        OrderingTerm.asc(_db.workouts.id),
+        OrderingTerm.asc(we.id),
+        OrderingTerm.asc(_db.setEntries.setNumber),
+      ]);
+
+    return query.watch().map((rows) {
+      final byWorkout = <int, ExerciseSession>{};
+      for (final row in rows) {
+        final workout = row.readTable(_db.workouts);
+        final session = byWorkout.putIfAbsent(
+            workout.id, () => ExerciseSession(workout.id, workout.date));
+        session.sets.add(row.readTable(_db.setEntries));
+      }
+      return byWorkout.values.toList();
+    });
   }
 }

@@ -11,6 +11,7 @@ import '../../data/repositories/workout_repository.dart';
 import '../common/confirm_dialog.dart';
 import '../common/format.dart';
 import '../exercises/exercise_library_screen.dart';
+import '../progress/exercise_progress_screen.dart';
 
 /// Opens a workout; when you come back, removes it if nothing was logged.
 Future<void> openWorkout(
@@ -171,13 +172,22 @@ class _ExerciseCard extends ConsumerWidget {
                 ),
                 PopupMenuButton<String>(
                   onSelected: (action) {
+                    if (action == 'progress') {
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) =>
+                              ExerciseProgressScreen(exercise: logged.exercise)));
+                    }
                     if (action == 'note') _editNote(context, repo);
                     if (action == 'remove') _confirmRemove(context, repo);
                   },
                   itemBuilder: (_) => [
+                    if (type.hasSets)
+                      const PopupMenuItem(
+                          value: 'progress', child: Text('Progress')),
                     PopupMenuItem(
                         value: 'note',
-                        child: Text(sessionNote.isEmpty ? 'Add note' : 'Edit note')),
+                        child: Text(
+                            sessionNote.isEmpty ? 'Add note' : 'Edit note')),
                     const PopupMenuItem(
                         value: 'remove', child: Text('Remove exercise')),
                   ],
