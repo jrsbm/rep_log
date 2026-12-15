@@ -1,15 +1,16 @@
+import 'dart:math';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/database.dart';
+import '../../data/exercise_types.dart';
 import '../../data/providers.dart';
 import '../../data/repositories/workout_repository.dart';
-import '../exercises/exercise_library_screen.dart';
 import '../common/confirm_dialog.dart';
-
-/// 100.0 -> "100", 82.5 -> "82.5"
-String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : '$v';
+import '../common/format.dart';
+import '../exercises/exercise_library_screen.dart';
 
 /// Opens a workout; when you come back, removes it if nothing was logged.
 Future<void> openWorkout(
@@ -80,18 +81,18 @@ class WorkoutScreen extends ConsumerWidget {
   }
 
   Future<void> _addExercise(BuildContext context, WidgetRef ref) async {
+    final repo = ref.read(workoutRepositoryProvider);
     final picked = await Navigator.of(context).push<Exercise>(
       MaterialPageRoute(
         builder: (ctx) =>
             ExerciseLibraryScreen(onSelect: (ex) => Navigator.of(ctx).pop(ex)),
       ),
     );
-    if (!context.mounted) return;
     if (picked == null) return;
-    await ref.read(workoutRepositoryProvider).addExercise(workoutId, picked.id);
+    await repo.addExercise(workoutId, picked.id);
   }
 
-    Future<void> _changeDate(
+  Future<void> _changeDate(
       BuildContext context, WidgetRef ref, Workout workout) async {
     final repo = ref.read(workoutRepositoryProvider);
     final now = DateTime.now();
@@ -103,8 +104,8 @@ class WorkoutScreen extends ConsumerWidget {
     );
     if (picked == null) return;
     final d = workout.date; // keep the time of day
-    await repo.updateWorkoutDate(
-        workoutId, DateTime(picked.year, picked.month, picked.day, d.hour, d.minute));
+    await repo.updateWorkoutDate(workoutId,
+        DateTime(picked.year, picked.month, picked.day, d.hour, d.minute));
   }
 
   Future<void> _deleteWorkout(BuildContext context, WidgetRef ref) async {
@@ -130,11 +131,30 @@ class _ExerciseCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final repo = ref.read(workoutRepositoryProvider);
-    final previous = ref
-            .watch(previousSetsProvider(
-                (exerciseId: logged.exercise.id, workoutId: workoutId)))
-            .value ??
-        const <SetEntry>[];
+    final type = logged.exercise.type;
+    final sided = logged.exercise.isUnilateral && type.hasSets;
+
+    final previous = type.hasSets
+        ? (ref
+                .watch(previousSetsProvider(
+                    (exerciseId: logged.exercise.id, workoutId: workoutId)))
+                .value ??
+            const <SetEntry>[])
+        : const <SetEntry>[];
+
+    final exerciseNote = logged.exercise.notes ?? '';
+    final sessionNote = logged.entry.note ?? '';
+    final muted = theme.colorScheme.onSurfaceVariant;
+
+    final lefts =
+        logged.sets.where((s) => s.side == Side.left.name).toList();
+    final rights =
+        logged.sets.where((s) => s.side == Side.right.name).toList();
+    // Sets without a side: normal exercises, or logged before it was sided.
+    final plain = sided
+        ? logged.sets.where((s) => s.side == null).toList()
+        : logged.sets;
+    final pairRows = max(lefts.length, rights.length);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -150,102 +170,321 @@ class _ExerciseCard extends ConsumerWidget {
                       style: theme.textTheme.titleMedium),
                 ),
                 PopupMenuButton<String>(
-                  onSelected: (_) => _confirmRemove(context, repo),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'remove', child: Text('Remove exercise')),
+                  onSelected: (action) {
+                    if (action == 'note') _editNote(context, repo);
+                    if (action == 'remove') _confirmRemove(context, repo);
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                        value: 'note',
+                        child: Text(sessionNote.isEmpty ? 'Add note' : 'Edit note')),
+                    const PopupMenuItem(
+                        value: 'remove', child: Text('Remove exercise')),
                   ],
                 ),
               ],
             ),
+            if (exerciseNote.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4, right: 8),
+                child: Text(exerciseNote,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: muted, fontStyle: FontStyle.italic)),
+              ),
             if (previous.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4, right: 8),
                 child: Text(
-                  'Last time: ${previous.map((s) => '${_fmt(s.weight)}×${s.reps}').join(', ')}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant),
+                  'Last time: ${previous.map((s) => formatSetWithSide(s, type)).join(', ')}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted),
                 ),
               ),
-            for (final set in logged.sets)
-              ListTile(
-                key: ValueKey(set.id),
-                dense: true,
-                contentPadding: const EdgeInsets.only(right: 8),
-                leading: CircleAvatar(
-                  radius: 14,
-                  child: Text('${set.setNumber}',
-                      style: const TextStyle(fontSize: 12)),
+            if (sessionNote.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 4),
+                child: InkWell(
+                  onTap: () => _editNote(context, repo),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(sessionNote),
+                  ),
                 ),
-                title: Text('${_fmt(set.weight)} kg × ${set.reps}'),
-                subtitle: set.rpe == null ? null : Text('RPE ${_fmt(set.rpe!)}'),
-                trailing: const Icon(Icons.edit_outlined, size: 18),
-                onTap: () => _showEditor(
-                  context,
-                  title: '${logged.exercise.name} · Set ${set.setNumber}',
-                  weight: set.weight,
-                  reps: set.reps,
-                  rpe: set.rpe,
-                  onSave: (w, r, rpe) =>
-                      repo.updateSet(set.id, weight: w, reps: r, rpe: rpe),
-                  onDelete: () => repo.deleteSet(set.id),
+              )
+            else if (!type.hasSets)
+              TextButton.icon(
+                icon: const Icon(Icons.edit_note),
+                label: const Text('Add note'),
+                onPressed: () => _editNote(context, repo),
+              ),
+            if (type.hasSets) ...[
+              for (final set in plain)
+                SizedBox(
+                  width: double.infinity,
+                  child: _SetTile(
+                    key: ValueKey(set.id),
+                    set: set,
+                    type: type,
+                    alignEnd: false,
+                    onTap: () => _openEdit(context, repo, set),
+                  ),
                 ),
-              ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(Icons.add),
-                label: const Text('Add set'),
-                onPressed: () {
-                  // Prefill: last set of this workout, else first set last time.
-                  final seed = logged.sets.isNotEmpty
-                      ? logged.sets.last
-                      : (previous.isNotEmpty ? previous.first : null);
-                  _showEditor(
-                    context,
-                    title:
-                        '${logged.exercise.name} · Set ${logged.sets.length + 1}',
-                    weight: seed?.weight,
-                    reps: seed?.reps,
-                    onSave: (w, r, rpe) => repo.addSet(logged.entry.id,
-                        weight: w, reps: r, rpe: rpe),
-                  );
-                },
-              ),
-            ),
+              if (sided)
+                for (var i = 0; i < pairRows; i++)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: i < lefts.length
+                            ? _SetTile(
+                                key: ValueKey(lefts[i].id),
+                                set: lefts[i],
+                                type: type,
+                                alignEnd: false,
+                                onTap: () => _openEdit(context, repo, lefts[i]),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      Expanded(
+                        child: i < rights.length
+                            ? _SetTile(
+                                key: ValueKey(rights[i].id),
+                                set: rights[i],
+                                type: type,
+                                alignEnd: true,
+                                onTap: () =>
+                                    _openEdit(context, repo, rights[i]),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+              if (sided)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add left'),
+                      onPressed: () =>
+                          _openAdd(context, repo, previous, Side.left),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add right'),
+                      onPressed: () =>
+                          _openAdd(context, repo, previous, Side.right),
+                    ),
+                  ],
+                )
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add set'),
+                    onPressed: () => _openAdd(context, repo, previous, null),
+                  ),
+                ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Future<void> _confirmRemove(
-      BuildContext context, WorkoutRepository repo) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Remove "${logged.exercise.name}"?'),
-        content: const Text('Its sets in this workout will be deleted too.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Remove')),
-        ],
+  /// Prefill for a new set: the last set of the same side in this workout,
+  /// else the first of the same side last time, else any recent set.
+  SetEntry? _seedFor(Side? side, List<SetEntry> previous) {
+    bool sameSide(SetEntry s) => s.side == side?.name;
+    final current = logged.sets.where(sameSide).toList();
+    if (current.isNotEmpty) return current.last;
+    final before = previous.where(sameSide).toList();
+    if (before.isNotEmpty) return before.first;
+    if (logged.sets.isNotEmpty) return logged.sets.last;
+    return previous.isNotEmpty ? previous.first : null;
+  }
+
+  void _openAdd(BuildContext context, WorkoutRepository repo,
+      List<SetEntry> previous, Side? side) {
+    final seed = _seedFor(side, previous);
+    final number = logged.sets.where((s) => s.side == side?.name).length + 1;
+    final label = side == null ? 'Set $number' : '${side.label} set $number';
+
+    _showEditor(
+      context,
+      title: '${logged.exercise.name} · $label',
+      type: logged.exercise.type,
+      initial: seed == null
+          ? null
+          : SetValues(
+              weight: seed.weight,
+              reps: seed.reps,
+              durationSeconds: seed.durationSeconds,
+              distanceMeters: seed.distanceMeters,
+            ),
+      onSave: (v) => repo.addSet(
+        logged.entry.id,
+        weight: v.weight,
+        reps: v.reps,
+        durationSeconds: v.durationSeconds,
+        distanceMeters: v.distanceMeters,
+        rpe: v.rpe,
+        side: side,
       ),
     );
-    if (ok == true) await repo.removeExercise(logged.entry.id);
+  }
+
+  void _openEdit(BuildContext context, WorkoutRepository repo, SetEntry set) {
+    final side = set.sideEnum;
+    final label = side == null
+        ? 'Set ${set.setNumber}'
+        : '${side.label} set ${set.setNumber}';
+
+    _showEditor(
+      context,
+      title: '${logged.exercise.name} · $label',
+      type: logged.exercise.type,
+      initial: SetValues(
+        weight: set.weight,
+        reps: set.reps,
+        durationSeconds: set.durationSeconds,
+        distanceMeters: set.distanceMeters,
+        rpe: set.rpe,
+      ),
+      onSave: (v) => repo.updateSet(
+        set.id,
+        weight: v.weight,
+        reps: v.reps,
+        durationSeconds: v.durationSeconds,
+        distanceMeters: v.distanceMeters,
+        rpe: v.rpe,
+      ),
+      onDelete: () => repo.deleteSet(set.id),
+    );
+  }
+
+  Future<void> _editNote(BuildContext context, WorkoutRepository repo) async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _NoteDialog(
+        title: 'Note · ${logged.exercise.name}',
+        initial: logged.entry.note ?? '',
+      ),
+    );
+    if (result != null) await repo.updateExerciseNote(logged.entry.id, result);
+  }
+
+  Future<void> _confirmRemove(
+      BuildContext context, WorkoutRepository repo) async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Remove "${logged.exercise.name}"?',
+      message: 'Its sets and note in this workout will be deleted too.',
+      confirmLabel: 'Remove',
+    );
+    if (ok) await repo.removeExercise(logged.entry.id);
+  }
+}
+
+/// One set. Left-aligned by default, right-aligned for right-side sets.
+class _SetTile extends StatelessWidget {
+  const _SetTile({
+    super.key,
+    required this.set,
+    required this.type,
+    required this.alignEnd,
+    required this.onTap,
+  });
+
+  final SetEntry set;
+  final TrackingType type;
+  final bool alignEnd;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final detail = [
+      '${set.sideEnum?.short ?? ''}${set.setNumber}',
+      if (set.rpe != null) 'RPE ${fmtNum(set.rpe!)}',
+    ].join(' · ');
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Column(
+          crossAxisAlignment:
+              alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            Text(formatSet(set, type), style: theme.textTheme.bodyLarge),
+            Text(detail,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NoteDialog extends StatefulWidget {
+  const _NoteDialog({required this.title, required this.initial});
+  final String title;
+  final String initial;
+
+  @override
+  State<_NoteDialog> createState() => _NoteDialogState();
+}
+
+class _NoteDialogState extends State<_NoteDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        minLines: 3,
+        maxLines: null,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(border: OutlineInputBorder()),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(
+            onPressed: () => Navigator.pop(context, _controller.text),
+            child: const Text('Save')),
+      ],
+    );
   }
 }
 
 Future<void> _showEditor(
   BuildContext context, {
   required String title,
-  double? weight,
-  int? reps,
-  double? rpe,
-  required Future<void> Function(double weight, int reps, double? rpe) onSave,
+  required TrackingType type,
+  required Future<void> Function(SetValues values) onSave,
+  SetValues? initial,
   Future<void> Function()? onDelete,
 }) {
   return showModalBottomSheet<void>(
@@ -254,9 +493,8 @@ Future<void> _showEditor(
     showDragHandle: true,
     builder: (_) => _SetEditorSheet(
       title: title,
-      initialWeight: weight,
-      initialReps: reps,
-      initialRpe: rpe,
+      type: type,
+      initial: initial,
       onSave: onSave,
       onDelete: onDelete,
     ),
@@ -266,18 +504,16 @@ Future<void> _showEditor(
 class _SetEditorSheet extends StatefulWidget {
   const _SetEditorSheet({
     required this.title,
+    required this.type,
     required this.onSave,
-    this.initialWeight,
-    this.initialReps,
-    this.initialRpe,
+    this.initial,
     this.onDelete,
   });
 
   final String title;
-  final double? initialWeight;
-  final int? initialReps;
-  final double? initialRpe;
-  final Future<void> Function(double weight, int reps, double? rpe) onSave;
+  final TrackingType type;
+  final SetValues? initial;
+  final Future<void> Function(SetValues values) onSave;
   final Future<void> Function()? onDelete;
 
   @override
@@ -285,43 +521,125 @@ class _SetEditorSheet extends StatefulWidget {
 }
 
 class _SetEditorSheetState extends State<_SetEditorSheet> {
-  late final _weight = TextEditingController(
-      text: widget.initialWeight == null ? '' : _fmt(widget.initialWeight!));
+  String _num(double? v) => v == null ? '' : fmtNum(v);
+
+  late final _weight = TextEditingController(text: _num(widget.initial?.weight));
   late final _reps =
-      TextEditingController(text: widget.initialReps?.toString() ?? '');
-  late final _rpe = TextEditingController(
-      text: widget.initialRpe == null ? '' : _fmt(widget.initialRpe!));
+      TextEditingController(text: widget.initial?.reps?.toString() ?? '');
+  late final _time = TextEditingController(
+      text: widget.initial?.durationSeconds == null
+          ? ''
+          : formatDuration(widget.initial!.durationSeconds!));
+  late final _distance = TextEditingController(
+      text: widget.initial?.distanceMeters == null
+          ? ''
+          : fmtNum(widget.initial!.distanceMeters! /
+              widget.type.distanceUnitMeters));
+  late final _rpe = TextEditingController(text: _num(widget.initial?.rpe));
   String? _error;
 
   @override
   void dispose() {
     _weight.dispose();
     _reps.dispose();
+    _time.dispose();
+    _distance.dispose();
     _rpe.dispose();
     super.dispose();
   }
 
-  double? _parse(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
-
   void _fail(String message) => setState(() => _error = message);
 
   void _save() {
-    final weight = _parse(_weight.text);
-    final reps = int.tryParse(_reps.text.trim());
-    final rpeText = _rpe.text.trim();
-    final rpe = rpeText.isEmpty ? null : _parse(rpeText);
+    final t = widget.type;
+    double? weight;
+    int? reps;
+    int? seconds;
+    double? meters;
+    double? rpe;
 
-    if (weight == null || weight < 0) return _fail('Enter a valid weight');
-    if (reps == null || reps < 1) return _fail('Enter the number of reps');
-    if (rpeText.isNotEmpty && (rpe == null || rpe < 1 || rpe > 10)) {
-      return _fail('RPE must be between 1 and 10');
+    if (t.usesWeight) {
+      final text = _weight.text.trim();
+      if (text.isEmpty) {
+        if (t.weightRequired) return _fail('Enter a weight');
+      } else {
+        weight = parseDecimal(text);
+        if (weight == null || weight < 0) return _fail('Enter a valid weight');
+      }
     }
-    widget.onSave(weight, reps, rpe);
+    if (t.usesReps) {
+      reps = int.tryParse(_reps.text.trim());
+      if (reps == null || reps < 1) return _fail('Enter the number of reps');
+    }
+    if (t.usesTime) {
+      final text = _time.text.trim();
+      if (text.isNotEmpty) {
+        seconds = parseDuration(text);
+        if (seconds == null || seconds <= 0) {
+          return _fail('Enter a time like 1:30');
+        }
+      }
+    }
+    if (t.usesDistance) {
+      final text = _distance.text.trim();
+      if (text.isNotEmpty) {
+        final value = parseDecimal(text);
+        if (value == null || value <= 0) return _fail('Enter a valid distance');
+        meters = value * t.distanceUnitMeters;
+      }
+    }
+    if (t.timeRequired && seconds == null) return _fail('Enter a time');
+    if (t.distanceRequired && meters == null) return _fail('Enter a distance');
+    if (t == TrackingType.cardio && seconds == null && meters == null) {
+      return _fail('Enter a time or a distance');
+    }
+    if (t.usesRpe) {
+      final text = _rpe.text.trim();
+      if (text.isNotEmpty) {
+        rpe = parseDecimal(text);
+        if (rpe == null || rpe < 1 || rpe > 10) {
+          return _fail('RPE must be between 1 and 10');
+        }
+      }
+    }
+
+    widget.onSave(SetValues(
+      weight: weight,
+      reps: reps,
+      durationSeconds: seconds,
+      distanceMeters: meters,
+      rpe: rpe,
+    ));
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = widget.type;
+    final fields = <Widget>[
+      if (t.usesWeight)
+        _StepperField(label: t.weightLabel, controller: _weight, step: 2.5),
+      if (t.usesReps)
+        _StepperField(label: 'Reps', controller: _reps, step: 1),
+      if (t.usesTime)
+        _StepperField(
+          label: t == TrackingType.cardio ? 'Time (m:ss, optional)' : 'Time (m:ss)',
+          controller: _time,
+          step: t == TrackingType.cardio ? 60 : 5,
+          parse: (s) => parseDuration(s)?.toDouble(),
+          format: (v) => formatDuration(v.round()),
+          keyboard: TextInputType.datetime,
+        ),
+      if (t.usesDistance)
+        _StepperField(
+          label: t == TrackingType.cardio
+              ? '${t.distanceLabel.replaceAll(')', ', optional)')}'
+              : t.distanceLabel,
+          controller: _distance,
+          step: t.distanceInKm ? 0.5 : 10,
+        ),
+    ];
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
           20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
@@ -332,19 +650,17 @@ class _SetEditorSheetState extends State<_SetEditorSheet> {
           children: [
             Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 16),
-            _StepperField(
-                label: 'Weight (kg)', controller: _weight, step: 2.5, decimal: true),
-            const SizedBox(height: 12),
-            _StepperField(label: 'Reps', controller: _reps, step: 1),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _rpe,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'RPE (optional, 1–10)',
-                border: OutlineInputBorder(),
+            for (final field in fields) ...[field, const SizedBox(height: 12)],
+            if (t.usesRpe)
+              TextField(
+                controller: _rpe,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'RPE (optional, 1–10)',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!,
@@ -373,24 +689,30 @@ class _SetEditorSheetState extends State<_SetEditorSheet> {
   }
 }
 
+/// Accepts "82.5" and "82,5".
+double? parseDecimal(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
+
 class _StepperField extends StatelessWidget {
   const _StepperField({
     required this.label,
     required this.controller,
     required this.step,
-    this.decimal = false,
+    this.parse = parseDecimal,
+    this.format = fmtNum,
+    this.keyboard = const TextInputType.numberWithOptions(decimal: true),
   });
 
   final String label;
   final TextEditingController controller;
   final double step;
-  final bool decimal;
+  final double? Function(String) parse;
+  final String Function(double) format;
+  final TextInputType keyboard;
 
   void _bump(double delta) {
-    final current =
-        double.tryParse(controller.text.trim().replaceAll(',', '.')) ?? 0;
-    final next = (current + delta).clamp(0, 10000).toDouble();
-    controller.text = _fmt(next);
+    final current = parse(controller.text) ?? 0;
+    final next = (current + delta).clamp(0, 1000000).toDouble();
+    controller.text = format(next);
   }
 
   @override
@@ -404,7 +726,7 @@ class _StepperField extends StatelessWidget {
           child: TextField(
             controller: controller,
             textAlign: TextAlign.center,
-            keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+            keyboardType: keyboard,
             decoration: InputDecoration(
                 labelText: label, border: const OutlineInputBorder()),
           ),

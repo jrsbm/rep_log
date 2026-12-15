@@ -93,10 +93,12 @@ class _WorkoutTile extends ConsumerWidget {
     final names = summary.exerciseNames;
     final shown = names.take(3).join(', ');
     final extra = names.length > 3 ? ' +${names.length - 3}' : '';
-    final stats = summary.setCount == 0
-        ? null
-        : '${summary.setCount} sets · '
-            '${NumberFormat.decimalPattern().format(summary.volume.round())} kg';
+    final statParts = [
+      if (summary.setCount > 0) '${summary.setCount} sets',
+      if (summary.volume > 0)
+        '${NumberFormat.decimalPattern().format(summary.volume.round())} kg',
+    ];
+    final stats = statParts.isEmpty ? null : statParts.join(' · ');
 
     return ListTile(
       title: Text(DateFormat('EEE d MMM').format(w.date)),
