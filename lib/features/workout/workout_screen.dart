@@ -643,7 +643,7 @@ class _SetEditorSheetState extends State<_SetEditorSheet> {
       if (t.usesDistance)
         _StepperField(
           label: t == TrackingType.cardio
-              ? '${t.distanceLabel.replaceAll(')', ', optional)')}'
+              ? t.distanceLabel.replaceAll(')', ', optional)')
               : t.distanceLabel,
           controller: _distance,
           step: t.distanceInKm ? 0.5 : 10,

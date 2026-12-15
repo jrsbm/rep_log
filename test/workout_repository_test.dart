@@ -239,4 +239,27 @@ void main() {
     expect(sessions.map((s) => s.workoutId), [w1, w2]);
     expect(sessions[1].sets.map((s) => s.reps), [5, 4]);
   });
+
+    test('summaries count total reps', () async {
+    await workoutWithSets(
+        DateTime(2026, 1, 1), benchId, [(100.0, 5), (100.0, 4)]);
+    final summary = (await repo.watchSummaries().first).single;
+    expect(summary.repCount, 9);
+  });
+
+  test('exercise histories group sessions per exercise, oldest first', () async {
+    final w1 = await workoutWithSets(DateTime(2026, 1, 1), benchId, [(100.0, 5)]);
+    final w2 = await repo.createWorkout(DateTime(2026, 2, 1));
+    final bench = await repo.addExercise(w2, benchId);
+    final squat = await repo.addExercise(w2, squatId);
+    await repo.addSet(bench, weight: 105, reps: 5);
+    await repo.addSet(squat, weight: 140, reps: 5);
+
+    final histories = await repo.watchExerciseHistories().first;
+
+    final benchHistory = histories.singleWhere((h) => h.exercise.id == benchId);
+    expect(benchHistory.sessions.map((s) => s.workoutId), [w1, w2]);
+    final squatHistory = histories.singleWhere((h) => h.exercise.id == squatId);
+    expect(squatHistory.sessions.single.sets.single.weight, 140);
+  });
 }
