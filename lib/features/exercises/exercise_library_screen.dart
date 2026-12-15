@@ -65,7 +65,7 @@ class _ExerciseLibraryScreenState extends ConsumerState<ExerciseLibraryScreen> {
               title: Text(ex.name),
               subtitle: _subtitle(ex),
               isThreeLine: (ex.notes ?? '').isNotEmpty,
-              trailing: Row(
+                            trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (onSelect == null && ex.type.hasSets)

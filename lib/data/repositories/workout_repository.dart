@@ -32,6 +32,7 @@ class WorkoutSummary {
   WorkoutSummary(this.workout);
   final Workout workout;
   final List<String> exerciseNames = [];
+  int repCount = 0;
   int setCount = 0;
   double volume = 0; // sum of weight × reps in kg (assisted sets excluded)
 }
@@ -42,6 +43,13 @@ class ExerciseSession {
   final int workoutId;
   final DateTime date;
   final List<SetEntry> sets = [];
+}
+
+/// An exercise with all its sessions (workouts that have sets for it).
+class ExerciseHistory {
+  ExerciseHistory(this.exercise);
+  final Exercise exercise;
+  final List<ExerciseSession> sessions = [];
 }
 
 class WorkoutRepository {
@@ -101,6 +109,7 @@ class WorkoutRepository {
         final set = row.readTableOrNull(s);
         if (set != null) {
           summary.setCount++;
+          if (set.reps != null) summary.repCount += set.reps!;
           if (set.weight != null &&
               set.reps != null &&
               exercise?.type != TrackingType.assistedReps) {
@@ -322,6 +331,40 @@ class WorkoutRepository {
         session.sets.add(row.readTable(_db.setEntries));
       }
       return byWorkout.values.toList();
+    });
+  }
+
+  /// Every exercise that has logged sets, each with its sessions oldest first.
+  Stream<List<ExerciseHistory>> watchExerciseHistories() {
+    final we = _db.workoutExercises;
+    final query = _db.select(_db.setEntries).join([
+      innerJoin(we, we.id.equalsExp(_db.setEntries.workoutExerciseId)),
+      innerJoin(_db.workouts, _db.workouts.id.equalsExp(we.workoutId)),
+      innerJoin(_db.exercises, _db.exercises.id.equalsExp(we.exerciseId)),
+    ])
+      ..orderBy([
+        OrderingTerm.asc(_db.workouts.date),
+        OrderingTerm.asc(_db.workouts.id),
+        OrderingTerm.asc(we.id),
+        OrderingTerm.asc(_db.setEntries.setNumber),
+      ]);
+
+    return query.watch().map((rows) {
+      final byExercise = <int, ExerciseHistory>{};
+      final sessions = <(int, int), ExerciseSession>{};
+      for (final row in rows) {
+        final exercise = row.readTable(_db.exercises);
+        final workout = row.readTable(_db.workouts);
+        final history = byExercise.putIfAbsent(
+            exercise.id, () => ExerciseHistory(exercise));
+        final session = sessions.putIfAbsent((exercise.id, workout.id), () {
+          final created = ExerciseSession(workout.id, workout.date);
+          history.sessions.add(created);
+          return created;
+        });
+        session.sets.add(row.readTable(_db.setEntries));
+      }
+      return byExercise.values.toList();
     });
   }
 }

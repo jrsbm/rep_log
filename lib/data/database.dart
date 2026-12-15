@@ -45,7 +45,7 @@ class SetEntries extends Table {
   RealColumn get distanceMeters => real().nullable()();
   TextColumn get side => text().nullable()();
   RealColumn get rpe =>
-      real().nullable().check(rpe.isBetweenValues(1, 10))(); // optional, 1-10
+      real().nullable().check(rpe.isBetweenValues(1, 10))(); // ignore: recursive_getters
   TextColumn get note => text().nullable()();
 }
 

@@ -23,8 +23,8 @@ final workoutRepositoryProvider = Provider<WorkoutRepository>(
   (ref) => WorkoutRepository(ref.watch(databaseProvider)),
 );
 
-final todaysWorkoutProvider = StreamProvider<Workout?>(
-  (ref) => ref.watch(workoutRepositoryProvider).watchWorkoutOn(DateTime.now()),
+final exerciseHistoriesProvider = StreamProvider<List<ExerciseHistory>>(
+  (ref) => ref.watch(workoutRepositoryProvider).watchExerciseHistories(),
 );
 
 final workoutProvider = StreamProvider.family<Workout?, int>(

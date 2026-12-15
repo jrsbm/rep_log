@@ -7,19 +7,19 @@ import '../../data/repositories/workout_repository.dart';
 import '../common/confirm_dialog.dart';
 import '../workout/workout_screen.dart';
 
-class HistoryScreen extends ConsumerWidget {
-  const HistoryScreen({super.key});
+class LogScreen extends ConsumerWidget {
+  const LogScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summaries = ref.watch(workoutSummariesProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('History')),
+      appBar: AppBar(title: const Text('Log')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _addPast(context, ref),
+        onPressed: () => _addWorkout(context, ref),
         icon: const Icon(Icons.add),
-        label: const Text('Add past workout'),
+        label: const Text('Add new workout'),
       ),
       body: summaries.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -27,7 +27,7 @@ class HistoryScreen extends ConsumerWidget {
         data: (list) {
           if (list.isEmpty) {
             return const Center(
-              child: Text('No workouts yet.\nLog one and it will show up here.',
+              child: Text('No workouts yet.\nTap "Add new workout" to log one.',
                   textAlign: TextAlign.center),
             );
           }
@@ -48,7 +48,8 @@ class HistoryScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _addPast(BuildContext context, WidgetRef ref) async {
+  /// Asks for the day (today preselected), then opens the new workout.
+  Future<void> _addWorkout(BuildContext context, WidgetRef ref) async {
     final repo = ref.read(workoutRepositoryProvider);
     final now = DateTime.now();
     final picked = await showDatePicker(
@@ -58,7 +59,8 @@ class HistoryScreen extends ConsumerWidget {
       lastDate: now,
     );
     if (picked == null || !context.mounted) return;
-    final date = DateTime(picked.year, picked.month, picked.day, now.hour, now.minute);
+    final date =
+        DateTime(picked.year, picked.month, picked.day, now.hour, now.minute);
     final id = await repo.createWorkout(date);
     if (!context.mounted) return;
     await openWorkout(context, ref, id);
