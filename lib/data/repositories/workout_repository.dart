@@ -52,6 +52,20 @@ class ExerciseHistory {
   final List<ExerciseSession> sessions = [];
 }
 
+/// Everything in the database, for exporting.
+class ExportData {
+  const ExportData({
+    required this.exercises,
+    required this.workouts,
+    required this.entries,
+    required this.sets,
+  });
+  final List<Exercise> exercises;
+  final List<Workout> workouts;
+  final List<WorkoutExercise> entries;
+  final List<SetEntry> sets;
+}
+
 class WorkoutRepository {
   WorkoutRepository(this._db);
   final AppDatabase _db;
@@ -365,6 +379,34 @@ class WorkoutRepository {
         session.sets.add(row.readTable(_db.setEntries));
       }
       return byExercise.values.toList();
+    });
+  }
+
+  /// A consistent snapshot of all data, oldest workouts first.
+  Future<ExportData> loadExportData() {
+    return _db.transaction(() async {
+      final exercises = await _db.select(_db.exercises).get();
+      final workouts = await (_db.select(_db.workouts)
+            ..orderBy([
+              (w) => OrderingTerm.asc(w.date),
+              (w) => OrderingTerm.asc(w.id),
+            ]))
+          .get();
+      final entries = await (_db.select(_db.workoutExercises)
+            ..orderBy([
+              (e) => OrderingTerm.asc(e.workoutId),
+              (e) => OrderingTerm.asc(e.position),
+            ]))
+          .get();
+      final sets = await (_db.select(_db.setEntries)
+            ..orderBy([
+              (s) => OrderingTerm.asc(s.workoutExerciseId),
+              (s) => OrderingTerm.asc(s.setNumber),
+              (s) => OrderingTerm.asc(s.id),
+            ]))
+          .get();
+      return ExportData(
+          exercises: exercises, workouts: workouts, entries: entries, sets: sets);
     });
   }
 }
