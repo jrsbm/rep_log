@@ -1,11 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../data/providers.dart';
 import '../../data/repositories/workout_repository.dart';
 import '../common/confirm_dialog.dart';
 import '../workout/workout_screen.dart';
+import '../export/export_service.dart';
 
 class LogScreen extends ConsumerWidget {
   const LogScreen({super.key});
@@ -15,7 +17,17 @@ class LogScreen extends ConsumerWidget {
     final summaries = ref.watch(workoutSummariesProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Log')),
+      appBar: AppBar(
+        title: const Text('Log'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (_) => _export(context, ref),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'export', child: Text('Export to Excel')),
+            ],
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _addWorkout(context, ref),
         icon: const Icon(Icons.add),
@@ -64,6 +76,36 @@ class LogScreen extends ConsumerWidget {
     final id = await repo.createWorkout(date);
     if (!context.mounted) return;
     await openWorkout(context, ref, id);
+  }
+
+  Future<void> _export(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final service = ref.read(exportServiceProvider);
+
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(
+        content: Text('Preparing export…'),
+        duration: Duration(minutes: 1),
+      ));
+
+    try {
+      final file = await service.exportToFile();
+      messenger.hideCurrentSnackBar();
+      if (file == null) {
+        messenger.showSnackBar(
+            const SnackBar(content: Text('Nothing to export yet')));
+        return;
+      }
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: ExportService.mimeType)],
+        title: 'RepLog export',
+      ));
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Export failed: $e')));
+    }
   }
 }
 
