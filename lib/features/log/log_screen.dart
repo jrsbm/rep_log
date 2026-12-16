@@ -8,6 +8,8 @@ import '../../data/repositories/workout_repository.dart';
 import '../common/confirm_dialog.dart';
 import '../workout/workout_screen.dart';
 import '../export/export_service.dart';
+import '../import/import_preview_dialog.dart';
+import '../import/import_service.dart';
 
 class LogScreen extends ConsumerWidget {
   const LogScreen({super.key});
@@ -21,9 +23,13 @@ class LogScreen extends ConsumerWidget {
         title: const Text('Log'),
         actions: [
           PopupMenuButton<String>(
-            onSelected: (_) => _export(context, ref),
+            onSelected: (action) {
+              if (action == 'export') _export(context, ref);
+              if (action == 'import') _import(context, ref);
+            },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'export', child: Text('Export to Excel')),
+              PopupMenuItem(value: 'import', child: Text('Import from Excel')),
             ],
           ),
         ],
@@ -105,6 +111,39 @@ class LogScreen extends ConsumerWidget {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text('Export failed: $e')));
+    }
+  }
+
+    Future<void> _import(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final service = ref.read(importServiceProvider);
+
+    try {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('Reading file…'),
+          duration: Duration(minutes: 1),
+        ));
+      final preview = await service.pickAndPreview();
+      messenger.hideCurrentSnackBar();
+      if (preview == null || !context.mounted) return; // cancelled
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (_) => ImportPreviewDialog(preview: preview),
+      );
+      if (confirmed != true) return;
+
+      await service.apply(preview);
+      messenger.showSnackBar(SnackBar(
+        content: Text('Imported ${preview.newWorkouts.length} '
+            '${preview.newWorkouts.length == 1 ? 'workout' : 'workouts'}'),
+      ));
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Import failed: $e')));
     }
   }
 }
