@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:drift/drift.dart';
 import '../database.dart';
 import '../exercise_types.dart';
+import '../import_models.dart';
 
 /// The values of one set, as entered in the editor.
 class SetValues {
@@ -407,6 +408,70 @@ class WorkoutRepository {
           .get();
       return ExportData(
           exercises: exercises, workouts: workouts, entries: entries, sets: sets);
+    });
+  }
+
+    /// Adds exercises and workouts in one transaction: all or nothing.
+  /// Exercises are matched by name (ignoring case); existing ones are untouched.
+  Future<void> importDrafts({
+    required List<ExerciseDraft> newExercises,
+    required List<WorkoutDraft> workouts,
+  }) {
+    return _db.transaction(() async {
+      final ids = {
+        for (final e in await _db.select(_db.exercises).get())
+          e.name.toLowerCase(): e.id,
+      };
+
+      for (final e in newExercises) {
+        if (ids.containsKey(e.name.toLowerCase())) continue;
+        ids[e.name.toLowerCase()] =
+            await _db.into(_db.exercises).insert(ExercisesCompanion.insert(
+                  name: e.name,
+                  muscleGroup: e.muscleGroup,
+                  isCustom: const Value(true),
+                  trackingType: Value(e.type.name),
+                  isUnilateral: Value(e.isUnilateral && e.type.hasSets),
+                  notes: Value(e.notes),
+                ));
+      }
+
+      for (final w in workouts) {
+        final workoutId = await _db
+            .into(_db.workouts)
+            .insert(WorkoutsCompanion.insert(date: w.date));
+
+        var position = 0;
+        for (final entry in w.entries) {
+          final exerciseId = ids[entry.exerciseName.toLowerCase()];
+          if (exerciseId == null) {
+            throw StateError('Unknown exercise "${entry.exerciseName}"');
+          }
+          final entryId = await _db.into(_db.workoutExercises).insert(
+              WorkoutExercisesCompanion.insert(
+                  workoutId: workoutId,
+                  exerciseId: exerciseId,
+                  position: position++,
+                  note: Value(entry.note)));
+
+          // Sets are numbered per side, in file order.
+          final counters = <String?, int>{};
+          for (final s in entry.sets) {
+            final number = (counters[s.side?.name] ?? 0) + 1;
+            counters[s.side?.name] = number;
+            await _db.into(_db.setEntries).insert(SetEntriesCompanion.insert(
+                  workoutExerciseId: entryId,
+                  setNumber: number,
+                  weight: Value(s.weight),
+                  reps: Value(s.reps),
+                  durationSeconds: Value(s.durationSeconds),
+                  distanceMeters: Value(s.distanceMeters),
+                  rpe: Value(s.rpe),
+                  side: Value(s.side?.name),
+                ));
+          }
+        }
+      }
     });
   }
 }
