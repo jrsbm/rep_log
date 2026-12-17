@@ -42,7 +42,7 @@ RepLog is installed directly from an APK file, not from the Play Store. This tak
 
 ### 1. Get the APK file
 
-Download `app-release.apk` from the **latest release** on this repository's *Releases* page. If someone sent you the file instead, save it on your phone, for example in *Downloads*.
+Download the latest [`app-release.apk`](https://github.com/jrsbm/rep_log/releases/download/v1.0.0/app-release.apk).
 
 ### 2. Allow installing from your browser or file manager
 
