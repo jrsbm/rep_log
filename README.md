@@ -145,4 +145,4 @@ The APK is created in `build/app/outputs/flutter-apk/app-release.apk`.
 
 ## License
 
-Add your license here (for example MIT), or leave all rights reserved.
+MIT [License](https://github.com/jrsbm/rep_log/blob/main/LICENSE)
