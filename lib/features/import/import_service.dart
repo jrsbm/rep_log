@@ -44,26 +44,39 @@ List<WorkoutDraft> draftsFromExportData(ExportData data) {
     setsByEntry.putIfAbsent(s.workoutExerciseId, () => []).add(s);
   }
 
-  return [
-    for (final w in data.workouts)
-      WorkoutDraft(DateTime(w.date.year, w.date.month, w.date.day))
-        ..entries.addAll([
-          for (final entry in entriesByWorkout[w.id] ?? const <WorkoutExercise>[])
-            if (exercises[entry.exerciseId] case final exercise?)
-              EntryDraft(exercise.name, note: entry.note)
-                ..sets.addAll([
-                  for (final s in setsByEntry[entry.id] ?? const <SetEntry>[])
-                    SetDraft(
-                      side: s.sideEnum,
-                      weight: s.weight,
-                      reps: s.reps,
-                      durationSeconds: s.durationSeconds,
-                      distanceMeters: s.distanceMeters,
-                      rpe: s.rpe,
-                    ),
-                ]),
-        ]),
-  ];
+  final result = <WorkoutDraft>[];
+  for (final w in data.workouts) {
+    final draft = WorkoutDraft(DateTime(w.date.year, w.date.month, w.date.day));
+    var nextGroup = 1;
+
+    for (final entry in entriesByWorkout[w.id] ?? const <WorkoutExercise>[]) {
+      final exercise = exercises[entry.exerciseId];
+      if (exercise == null) continue;
+
+      final entryDraft = EntryDraft(exercise.name, note: entry.note);
+      for (final s in setsByEntry[entry.id] ?? const <SetEntry>[]) {
+        entryDraft.sets.add(SetDraft(
+          side: s.sideEnum,
+          kind: s.kindEnum,
+          weight: s.weight,
+          reps: s.reps,
+          durationSeconds: s.durationSeconds,
+          distanceMeters: s.distanceMeters,
+          rpe: s.rpe,
+        ));
+      }
+
+      // Number the supersets 1, 2, 3 like the export does.
+      if (entry.supersetWithPrevious && draft.entries.isNotEmpty) {
+        final before = draft.entries.last;
+        before.supersetGroup ??= nextGroup++;
+        entryDraft.supersetGroup = before.supersetGroup;
+      }
+      draft.entries.add(entryDraft);
+    }
+    result.add(draft);
+  }
+  return result;
 }
 
 class ImportService {

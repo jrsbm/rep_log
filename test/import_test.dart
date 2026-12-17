@@ -267,4 +267,69 @@ void main() {
       expect(preview.newExercises, isEmpty); // "test bench" matches by name
     });
   });
+
+    test('reads set types and superset numbers', () {
+    final plan = readWorkbook(logWorkbook([
+      ['Date', 'Exercise', 'Weight (kg)', 'Reps', 'Set type', 'Superset'],
+      ['2026-05-04', 'Bench Press', 60.0, 8, 'Warm-up', 1],
+      ['2026-05-04', 'Bench Press', 100.0, 5, 'Normal', 1],
+      ['2026-05-04', 'Row', 50.0, 10, 'Drop', 1],
+      ['2026-05-04', 'Squat', 140.0, 5, null, null],
+    ]));
+
+    expect(plan.errors, isEmpty);
+    final entries = plan.workouts.single.entries;
+    expect(entries[0].sets.map((s) => s.kind), [SetKind.warmup, SetKind.normal]);
+    expect(entries[1].sets.single.kind, SetKind.drop);
+    expect(entries[2].sets.single.kind, SetKind.normal);
+    expect(entries.map((e) => e.supersetGroup), [1, 1, null]);
+  });
+
+  test('rejects an unknown set type', () {
+    final plan = readWorkbook(logWorkbook([
+      ['Date', 'Exercise', 'Reps', 'Set type'],
+      ['2026-05-04', 'Bench Press', 5, 'sideways'],
+    ]));
+    expect(plan.errors.single, allOf(contains('Row 2'), contains('set type')));
+  });
+
+  test('set types and supersets survive an export and import', () async {
+    final source = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(source.close);
+    final sourceRepo = WorkoutRepository(source);
+
+    final bench = await make(source, 'Test Bench');
+    final squat = await make(source, 'Test Squat', group: 'Legs');
+    final row = await make(source, 'Test Row', group: 'Back');
+
+    final w = await sourceRepo.createWorkout(DateTime(2026, 5, 4));
+    final a = await sourceRepo.addExercise(w, bench);
+    await sourceRepo.addSet(a, weight: 60, reps: 8, kind: SetKind.warmup);
+    await sourceRepo.addSet(a, weight: 100, reps: 5);
+    final b = await sourceRepo.addExercise(w, squat, supersetWith: a);
+    await sourceRepo.addSet(b, weight: 120, reps: 5, kind: SetKind.drop);
+    final c = await sourceRepo.addExercise(w, row);
+    await sourceRepo.addSet(c, weight: 50, reps: 10);
+
+    final sourceData = await sourceRepo.loadExportData();
+    final plan = readWorkbook(buildWorkbook(sourceData));
+    expect(plan.errors, isEmpty);
+
+    final preview = await service.buildPreview(plan);
+    await service.apply(preview);
+
+    expect(
+      draftsFromExportData(await repo.loadExportData()).map((d) => d.fingerprint),
+      draftsFromExportData(sourceData).map((d) => d.fingerprint),
+    );
+
+    final id = (await repo.watchSummaries().first).single.workout.id;
+    final logged = await repo.watchLoggedExercises(id).first;
+    expect(logged.map((l) => l.entry.supersetWithPrevious), [false, true, false]);
+    expect(logged[0].sets.map((s) => s.kindEnum), [SetKind.warmup, SetKind.normal]);
+    expect(logged[1].sets.single.kindEnum, SetKind.drop);
+
+    // Importing it again adds nothing.
+    expect((await service.buildPreview(plan)).duplicateCount, 1);
+  });
 }

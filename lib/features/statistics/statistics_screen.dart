@@ -13,6 +13,39 @@ import '../progress/exercise_progress_screen.dart';
 import '../progress/progress_metrics.dart';
 import 'statistics_calculator.dart';
 
+enum _StatMetric {
+  workouts('Workouts', 'Workouts'),
+  volume('Volume', 'Volume'),
+  sets('Sets', 'Total sets'),
+  reps('Reps', 'Total reps');
+
+  const _StatMetric(this.label, this.title);
+
+  /// Text on the button, and the title above the chart.
+  final String label;
+  final String title;
+
+  double valueOf(StatsBucket b) => switch (this) {
+        _StatMetric.workouts => b.workouts.toDouble(),
+        _StatMetric.volume => b.volume,
+        _StatMetric.sets => b.sets.toDouble(),
+        _StatMetric.reps => b.reps.toDouble(),
+      };
+
+  String format(double v, NumberFormat compact) => switch (this) {
+        _StatMetric.volume => '${compact.format(v.round())} kg',
+        _StatMetric.reps => compact.format(v.round()),
+        _ => '${v.round()}',
+      };
+
+  Color color(ColorScheme scheme) => switch (this) {
+        _StatMetric.workouts => scheme.primary,
+        _StatMetric.volume => scheme.secondary,
+        _StatMetric.sets => scheme.tertiary,
+        _StatMetric.reps => scheme.primary,
+      };
+}
+
 class StatisticsScreen extends ConsumerStatefulWidget {
   const StatisticsScreen({super.key});
 
@@ -22,6 +55,7 @@ class StatisticsScreen extends ConsumerStatefulWidget {
 
 class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
   StatsPeriod _period = StatsPeriod.week;
+  _StatMetric _metric = _StatMetric.workouts;
 
   @override
   Widget build(BuildContext context) {
@@ -74,37 +108,25 @@ class _StatisticsScreenState extends ConsumerState<StatisticsScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          _StatChart(
-            title: 'Workouts',
+                    _StatChart(
+            title: _metric.title,
             period: _period,
             buckets: buckets,
-            value: (b) => b.workouts.toDouble(),
-            format: (v) => '${v.round()}',
-            color: colors.primary,
-          ),
-          _StatChart(
-            title: 'Volume',
-            period: _period,
-            buckets: buckets,
-            value: (b) => b.volume,
-            format: (v) => '${compact.format(v.round())} kg',
-            color: colors.secondary,
-          ),
-          _StatChart(
-            title: 'Total sets',
-            period: _period,
-            buckets: buckets,
-            value: (b) => b.sets.toDouble(),
-            format: (v) => '${v.round()}',
-            color: colors.tertiary,
-          ),
-          _StatChart(
-            title: 'Total reps',
-            period: _period,
-            buckets: buckets,
-            value: (b) => b.reps.toDouble(),
-            format: (v) => compact.format(v.round()),
-            color: colors.primary,
+            value: _metric.valueOf,
+            format: (v) => _metric.format(v, compact),
+            color: _metric.color(colors),
+            footer: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<_StatMetric>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final m in _StatMetric.values)
+                    ButtonSegment(value: m, label: Text(m.label)),
+                ],
+                selected: {_metric},
+                onSelectionChanged: (s) => setState(() => _metric = s.first),
+              ),
+            ),
           ),
         ],
       );
@@ -239,6 +261,7 @@ class _StatChart extends StatelessWidget {
     required this.value,
     required this.format,
     required this.color,
+    this.footer,
   });
 
   final String title;
@@ -247,6 +270,9 @@ class _StatChart extends StatelessWidget {
   final double Function(StatsBucket) value;
   final String Function(double) format;
   final Color color;
+
+  /// Shown below the chart, e.g. the buttons that switch the measure.
+  final Widget? footer;
 
   String _label(int i) => period == StatsPeriod.week
       ? DateFormat('d MMM').format(buckets[i].start)
@@ -265,7 +291,7 @@ class _StatChart extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -277,7 +303,7 @@ class _StatChart extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: 180,
+              height: 200,
               child: BarChart(
                 BarChartData(
                   maxY: maxValue == 0 ? 1 : maxValue * 1.2,
@@ -349,6 +375,10 @@ class _StatChart extends StatelessWidget {
                 ),
               ),
             ),
+            if (footer != null) ...[
+              const SizedBox(height: 16),
+              footer!,
+            ],
           ],
         ),
       ),

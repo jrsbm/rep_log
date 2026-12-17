@@ -5,6 +5,7 @@ String _n(double? v) => v == null ? '' : v.toStringAsFixed(3);
 class SetDraft {
   const SetDraft({
     this.side,
+    this.kind = SetKind.normal,
     this.weight,
     this.reps,
     this.durationSeconds,
@@ -12,20 +13,24 @@ class SetDraft {
     this.rpe,
   });
   final Side? side;
+  final SetKind kind;
   final double? weight;
   final int? reps;
   final int? durationSeconds;
   final double? distanceMeters;
   final double? rpe;
 
-  String get key => '${side?.name ?? ''}/${_n(weight)}/${reps ?? ''}/'
-      '${durationSeconds ?? ''}/${_n(distanceMeters)}/${_n(rpe)}';
+  String get key => '${side?.name ?? ''}/${kind.name}/${_n(weight)}/'
+      '${reps ?? ''}/${durationSeconds ?? ''}/${_n(distanceMeters)}/${_n(rpe)}';
 }
 
 class EntryDraft {
-  EntryDraft(this.exerciseName, {this.note});
+  EntryDraft(this.exerciseName, {this.note, this.supersetGroup});
   final String exerciseName;
   String? note;
+
+  /// Exercises of one workout with the same number form a superset.
+  int? supersetGroup;
   final List<SetDraft> sets = [];
 
   /// Order of sets within an exercise doesn't matter for comparing.
@@ -40,9 +45,21 @@ class WorkoutDraft {
   DateTime date;
   final List<EntryDraft> entries = [];
 
-  /// Identifies a workout by day, exercises and sets (not by time of day).
-  String get fingerprint =>
-      '${date.year}-${date.month}-${date.day}|${entries.map((e) => e.key).join(';')}';
+  /// Whether the exercise at [i] is in a superset with the one before it.
+  bool linkedWithPrevious(int i) =>
+      i > 0 &&
+      entries[i].supersetGroup != null &&
+      entries[i].supersetGroup == entries[i - 1].supersetGroup;
+
+  /// Identifies a workout by day, exercises, sets and supersets (not by
+  /// time of day).
+  String get fingerprint {
+    final parts = [
+      for (var i = 0; i < entries.length; i++)
+        '${linkedWithPrevious(i) ? '+' : ''}${entries[i].key}',
+    ];
+    return '${date.year}-${date.month}-${date.day}|${parts.join(';')}';
+  }
 }
 
 class ExerciseDraft {

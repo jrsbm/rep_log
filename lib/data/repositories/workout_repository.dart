@@ -12,12 +12,14 @@ class SetValues {
     this.durationSeconds,
     this.distanceMeters,
     this.rpe,
+    this.kind = SetKind.normal,
   });
   final double? weight;
   final int? reps;
   final int? durationSeconds;
   final double? distanceMeters;
   final double? rpe;
+  final SetKind kind;
 }
 
 /// One exercise within a workout, with its sets in order.
@@ -122,7 +124,7 @@ class WorkoutRepository {
         }
 
         final set = row.readTableOrNull(s);
-        if (set != null) {
+        if (set != null && !set.isWarmup) {
           summary.setCount++;
           if (set.reps != null) summary.repCount += set.reps!;
           if (set.weight != null &&
@@ -165,22 +167,92 @@ class WorkoutRepository {
     });
   }
 
-  Future<int> addExercise(int workoutId, int exerciseId) async {
-    final existing = await (_db.select(_db.workoutExercises)
-          ..where((w) => w.workoutId.equals(workoutId)))
-        .get();
-    final next =
-        existing.isEmpty ? 0 : existing.map((w) => w.position).reduce(max) + 1;
-    return _db.into(_db.workoutExercises).insert(
-        WorkoutExercisesCompanion.insert(
-            workoutId: workoutId, exerciseId: exerciseId, position: next));
+  /// Adds an exercise to a workout. With [supersetWith], it is placed right
+  /// after the superset that exercise belongs to and linked to it.
+  Future<int> addExercise(int workoutId, int exerciseId, {int? supersetWith}) {
+    return _db.transaction(() async {
+      final entries = await (_db.select(_db.workoutExercises)
+            ..where((w) => w.workoutId.equals(workoutId))
+            ..orderBy([
+              (w) => OrderingTerm.asc(w.position),
+              (w) => OrderingTerm.asc(w.id),
+            ]))
+          .get();
+
+      var position =
+          entries.isEmpty ? 0 : entries.map((w) => w.position).reduce(max) + 1;
+      var linked = false;
+
+      final anchor = supersetWith == null
+          ? -1
+          : entries.indexWhere((w) => w.id == supersetWith);
+      if (anchor >= 0) {
+        // Go to the last exercise of the superset the anchor is part of.
+        var last = anchor;
+        while (last + 1 < entries.length &&
+            entries[last + 1].supersetWithPrevious) {
+          last++;
+        }
+        position = entries[last].position + 1;
+        linked = true;
+        // Make room by moving everything after it down one place.
+        await (_db.update(_db.workoutExercises)
+              ..where((w) =>
+                  w.workoutId.equals(workoutId) &
+                  w.position.isBiggerOrEqualValue(position)))
+            .write(WorkoutExercisesCompanion.custom(
+          position: _db.workoutExercises.position + const Constant(1),
+        ));
+      }
+
+      return _db.into(_db.workoutExercises).insert(
+          WorkoutExercisesCompanion.insert(
+              workoutId: workoutId,
+              exerciseId: exerciseId,
+              position: position,
+              supersetWithPrevious: Value(linked)));
+    });
   }
 
-  /// Removes the exercise and (via cascade) its sets.
-  Future<void> removeExercise(int workoutExerciseId) =>
-      (_db.delete(_db.workoutExercises)
+  /// Removes the exercise and (via cascade) its sets. If it was the first
+  /// exercise of a superset, the next one becomes the first.
+  Future<void> removeExercise(int workoutExerciseId) {
+    return _db.transaction(() async {
+      final entry = await (_db.select(_db.workoutExercises)
+            ..where((w) => w.id.equals(workoutExerciseId)))
+          .getSingleOrNull();
+      if (entry == null) return;
+
+      final next = await (_db.select(_db.workoutExercises)
+            ..where((w) =>
+                w.workoutId.equals(entry.workoutId) &
+                w.position.isBiggerThanValue(entry.position))
+            ..orderBy([(w) => OrderingTerm.asc(w.position)])
+            ..limit(1))
+          .getSingleOrNull();
+
+      await (_db.delete(_db.workoutExercises)
             ..where((w) => w.id.equals(workoutExerciseId)))
           .go();
+
+      if (!entry.supersetWithPrevious &&
+          next != null &&
+          next.supersetWithPrevious) {
+        await (_db.update(_db.workoutExercises)
+              ..where((w) => w.id.equals(next.id)))
+            .write(const WorkoutExercisesCompanion(
+                supersetWithPrevious: Value(false)));
+      }
+    });
+  }
+
+  /// Takes the exercise out of its superset (the ones after it stay linked
+  /// to each other).
+  Future<void> unlinkSuperset(int workoutExerciseId) =>
+      (_db.update(_db.workoutExercises)
+            ..where((w) => w.id.equals(workoutExerciseId)))
+          .write(const WorkoutExercisesCompanion(
+              supersetWithPrevious: Value(false)));
 
   /// Sets the note of an exercise within a workout. Empty clears it.
   Future<void> updateExerciseNote(int workoutExerciseId, String? note) {
@@ -201,6 +273,7 @@ class WorkoutRepository {
     double? distanceMeters,
     double? rpe,
     Side? side,
+    SetKind kind = SetKind.normal,
     String? note,
   }) {
     return _db.transaction(() async {
@@ -224,6 +297,7 @@ class WorkoutRepository {
             distanceMeters: Value(distanceMeters),
             rpe: Value(rpe),
             side: Value(side?.name),
+            kind: Value(kind.name),
             note: Value(note),
           ));
     });
@@ -237,6 +311,7 @@ class WorkoutRepository {
     int? durationSeconds,
     double? distanceMeters,
     double? rpe,
+    SetKind kind = SetKind.normal,
   }) {
     return (_db.update(_db.setEntries)..where((s) => s.id.equals(setId))).write(
       SetEntriesCompanion(
@@ -245,6 +320,7 @@ class WorkoutRepository {
         durationSeconds: Value(durationSeconds),
         distanceMeters: Value(distanceMeters),
         rpe: Value(rpe),
+        kind: Value(kind.name),
       ),
     );
   }
@@ -441,18 +517,25 @@ class WorkoutRepository {
             .into(_db.workouts)
             .insert(WorkoutsCompanion.insert(date: w.date));
 
-        var position = 0;
+                var position = 0;
+        EntryDraft? previous;
         for (final entry in w.entries) {
           final exerciseId = ids[entry.exerciseName.toLowerCase()];
           if (exerciseId == null) {
             throw StateError('Unknown exercise "${entry.exerciseName}"');
           }
+          final linked = previous != null &&
+              entry.supersetGroup != null &&
+              entry.supersetGroup == previous.supersetGroup;
+          previous = entry;
+
           final entryId = await _db.into(_db.workoutExercises).insert(
               WorkoutExercisesCompanion.insert(
                   workoutId: workoutId,
                   exerciseId: exerciseId,
                   position: position++,
-                  note: Value(entry.note)));
+                  note: Value(entry.note),
+                  supersetWithPrevious: Value(linked)));
 
           // Sets are numbered per side, in file order.
           final counters = <String?, int>{};
@@ -468,6 +551,7 @@ class WorkoutRepository {
                   distanceMeters: Value(s.distanceMeters),
                   rpe: Value(s.rpe),
                   side: Value(s.side?.name),
+                  kind: Value(s.kind.name),
                 ));
           }
         }

@@ -9,6 +9,7 @@ SetEntry _set({
   int? seconds,
   double? meters,
   String? side,
+  String kind = 'normal',
   int number = 1,
 }) =>
     SetEntry(
@@ -20,6 +21,7 @@ SetEntry _set({
       durationSeconds: seconds,
       distanceMeters: meters,
       side: side,
+      kind: kind,
     );
 
 ExerciseSession _session(DateTime date, List<SetEntry> sets) =>
@@ -101,5 +103,18 @@ void main() {
     final points = sessionPoints(
         ProgressMetric.heaviest, sessions, progressSeries(sided: false)[0].include);
     expect(points.map((p) => p.$1), [0, 2]);
+  });
+
+  test('warm-up sets never count towards bests or totals', () {
+    final sets = [
+      _set(weight: 200, reps: 5, kind: 'warmup'),
+      _set(weight: 100, reps: 5),
+    ];
+    expect(ProgressMetric.heaviest.ofSession(sets), 100);
+    expect(ProgressMetric.volume.ofSession(sets), 500);
+    expect(ProgressMetric.totalReps.ofSession(sets), 5);
+
+    final session = ExerciseSession(1, DateTime(2026, 1, 1))..sets.addAll(sets);
+    expect(personalBest(ProgressMetric.heaviest, [session])!.value, 100);
   });
 }
