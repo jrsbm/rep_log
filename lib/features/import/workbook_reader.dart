@@ -109,6 +109,13 @@ TrackingType? _parseType(String text) {
   return null;
 }
 
+SetKind? _parseKind(String text) => switch (text.trim().toLowerCase()) {
+      'normal' || 'n' || 'working' => SetKind.normal,
+      'warm-up' || 'warmup' || 'warm up' || 'w' => SetKind.warmup,
+      'drop' || 'drop set' || 'd' => SetKind.drop,
+      _ => null,
+    };
+
 bool _yes(String? s) =>
     s != null && const ['yes', 'y', 'true', '1'].contains(s.toLowerCase());
 
@@ -155,6 +162,8 @@ void _readLog(Sheet sheet, ImportPlan plan) {
   final cDistance = col('distance (m)');
   final cRpe = col('rpe');
   final cNote = col('note');
+  final cKind = col('set type');
+  final cSuperset = col('superset');
 
   final pending = <String, _PendingWorkout>{};
   var order = 0;
@@ -240,6 +249,18 @@ void _readLog(Sheet sheet, ImportPlan plan) {
       if (side == null) fail('the side must be Left or Right, not "$sideText".');
     }
 
+    var kind = SetKind.normal;
+    final kindText = _text(at(cKind));
+    if (kindText != null) {
+      final parsed = _parseKind(kindText);
+      if (parsed == null) {
+        fail('the set type must be Normal, Warm-up or Drop, not "$kindText".');
+      } else {
+        kind = parsed;
+      }
+    }
+    final supersetNumber = readNumber(cSuperset, 'Superset')?.round();
+
     if (!rowOk) continue;
 
     // Exercise info for creating it if it doesn't exist yet.
@@ -282,10 +303,12 @@ void _readLog(Sheet sheet, ImportPlan plan) {
 
     final note = _text(at(cNote));
     if (note != null && entry.note == null) entry.note = note;
+    if (supersetNumber != null) entry.supersetGroup ??= supersetNumber;
 
     if (weight != null || reps != null || seconds != null || distance != null) {
       entry.sets.add(SetDraft(
         side: side,
+        kind: kind,
         weight: weight,
         reps: reps,
         durationSeconds: seconds,

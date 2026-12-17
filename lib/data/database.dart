@@ -32,6 +32,8 @@ class WorkoutExercises extends Table {
   IntColumn get exerciseId => integer().references(Exercises, #id)();
   IntColumn get position => integer()();
   TextColumn get note => text().nullable()();
+  BoolColumn get supersetWithPrevious =>
+      boolean().withDefault(const Constant(false))();
 }
 
 class SetEntries extends Table {
@@ -44,6 +46,7 @@ class SetEntries extends Table {
   IntColumn get durationSeconds => integer().nullable()();
   RealColumn get distanceMeters => real().nullable()();
   TextColumn get side => text().nullable()();
+  TextColumn get kind => text().withDefault(const Constant('normal'))();
   RealColumn get rpe =>
       real().nullable().check(rpe.isBetweenValues(1, 10))(); // ignore: recursive_getters
   TextColumn get note => text().nullable()();

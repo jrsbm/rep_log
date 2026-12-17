@@ -51,10 +51,29 @@ enum Side {
   final String short;
 }
 
+enum SetKind {
+  normal('Normal'),
+  warmup('Warm-up'),
+  drop('Drop');
+
+  const SetKind(this.label);
+  final String label;
+
+  static SetKind fromName(String name) => SetKind.values.firstWhere(
+        (k) => k.name == name,
+        orElse: () => SetKind.normal,
+      );
+}
+
 extension ExerciseTypeX on Exercise {
   TrackingType get type => TrackingType.fromName(trackingType);
 }
 
 extension SetEntrySideX on SetEntry {
   Side? get sideEnum => side == null ? null : Side.values.asNameMap()[side];
+}
+
+extension SetEntryKindX on SetEntry {
+  SetKind get kindEnum => SetKind.fromName(kind);
+  bool get isWarmup => kindEnum == SetKind.warmup;
 }

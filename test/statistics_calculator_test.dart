@@ -34,6 +34,7 @@ SetEntry _set(double weight, int reps, {String? side}) => SetEntry(
       weight: weight,
       reps: reps,
       side: side,
+      kind: 'normal',
     );
 
 ExerciseSession _session(int id, DateTime date, List<SetEntry> sets) =>

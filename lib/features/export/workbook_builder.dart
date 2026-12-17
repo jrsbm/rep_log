@@ -13,10 +13,11 @@ final _dateStyle =
 
 const _logHeaders = [
   'Date', 'Workout', 'Exercise', 'Muscle group', 'Type', 'Side', 'Set',
-  'Weight (kg)', 'Reps', 'Time (s)', 'Distance (m)', 'RPE', 'Volume (kg)', 'Note',
+  'Weight (kg)', 'Reps', 'Time (s)', 'Distance (m)', 'RPE', 'Volume (kg)',
+  'Note', 'Set type', 'Superset',
 ];
 const _logWidths = <double>[
-  12, 9, 24, 14, 22, 8, 6, 12, 8, 10, 13, 6, 12, 40,
+  12, 9, 24, 14, 22, 8, 6, 12, 8, 10, 13, 6, 12, 40, 10, 9,
 ];
 
 const _summaryHeaders = [
@@ -100,10 +101,23 @@ void _writeLog(Sheet sheet, ExportData data) {
   var row = 1;
   for (var i = 0; i < data.workouts.length; i++) {
     final workout = data.workouts[i];
-    for (final entry in entriesByWorkout[workout.id] ?? const <WorkoutExercise>[]) {
+    final entries = entriesByWorkout[workout.id] ?? const <WorkoutExercise>[];
+
+    // Number the supersets of this workout 1, 2, 3...
+    final groupOf = <int, int>{};
+    var nextGroup = 1;
+    for (var k = 1; k < entries.length; k++) {
+      if (!entries[k].supersetWithPrevious) continue;
+      final group = groupOf[entries[k - 1].id] ?? nextGroup++;
+      groupOf[entries[k - 1].id] = group;
+      groupOf[entries[k].id] = group;
+    }
+
+    for (final entry in entries) {
       final exercise = exercises[entry.exerciseId];
       if (exercise == null) continue;
       final type = exercise.type;
+      final superset = _int(groupOf[entry.id]);
       final sets = [...(setsByEntry[entry.id] ?? const <SetEntry>[])]
         ..sort(_bySetThenSide);
 
@@ -120,7 +134,13 @@ void _writeLog(Sheet sheet, ExportData data) {
         _writeRow(
           sheet,
           row++,
-          [...prefix, ...List<CellValue?>.filled(8, null), _text(entry.note)],
+          [
+            ...prefix,
+            ...List<CellValue?>.filled(8, null),
+            _text(entry.note),
+            null,
+            superset,
+          ],
           styles: {0: _dateStyle},
         );
         continue;
@@ -144,6 +164,8 @@ void _writeLog(Sheet sheet, ExportData data) {
             _num(s.rpe),
             _num(volume),
             _text(k == 0 ? entry.note : null),
+            TextCellValue(s.kindEnum.label),
+            superset,
           ],
           styles: {0: _dateStyle},
         );
@@ -206,7 +228,8 @@ void _writeSummary(Sheet sheet, ExportData data) {
         exercise.isUnilateral ? <Side?>[Side.left, Side.right] : <Side?>[null];
 
     for (final side in sides) {
-      bool include(SetEntry s) => side == null || s.side == side.name;
+      bool include(SetEntry s) =>
+          !s.isWarmup && (side == null || s.side == side.name);
 
       final sessions =
           history.sessions.where((s) => s.sets.any(include)).toList();

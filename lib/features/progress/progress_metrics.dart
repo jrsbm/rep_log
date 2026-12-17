@@ -41,6 +41,7 @@ enum ProgressMetric {
 
   /// The value of a single set, or null if the set doesn't count.
   double? ofSet(SetEntry s) {
+    if (s.isWarmup) return null;
     final weight = s.weight;
     final reps = s.reps;
     switch (this) {

@@ -169,4 +169,31 @@ void main() {
 
     expect(sheet.maxRows, count + 1);
   });
+
+  test('exports the set type and numbers superset groups per workout', () async {
+    final bench = await make('Test Bench');
+    final squat = await make('Test Squat', group: 'Legs');
+    final row = await make('Test Row', group: 'Back');
+
+    final w = await repo.createWorkout(DateTime(2026, 5, 4));
+    final a = await repo.addExercise(w, bench);
+    await repo.addSet(a, weight: 60, reps: 8, kind: SetKind.warmup);
+    await repo.addSet(a, weight: 100, reps: 5);
+    final b = await repo.addExercise(w, squat, supersetWith: a);
+    await repo.addSet(b, weight: 120, reps: 5, kind: SetKind.drop);
+    final c = await repo.addExercise(w, row);
+    await repo.addSet(c, weight: 50, reps: 10);
+
+    final log = (await export())['Log'];
+
+    expect(text(log, 1, 14), contains('Warm-up'));
+    expect(text(log, 2, 14), contains('Normal'));
+    expect(text(log, 3, 14), contains('Drop'));
+    expect(number(log, 1, 15), 1); // bench and squat form superset 1
+    expect(number(log, 2, 15), 1);
+    expect(number(log, 3, 15), 1);
+    expect(number(log, 4, 15), isNull); // the row is on its own
+    expect(number(log, 1, 12), isNull); // a warm-up has no volume
+    expect(number(log, 2, 12), 500);
+  });
 }

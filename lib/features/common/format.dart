@@ -63,9 +63,14 @@ String formatSet(SetEntry s, TrackingType type) {
   return result.isEmpty ? '—' : result;
 }
 
-/// Same as [formatSet], prefixed with L/R for sided sets.
+/// Same as [formatSet], prefixed with L/R for sided sets and marked
+/// "(warm-up)" or "(drop)" where relevant.
 String formatSetWithSide(SetEntry s, TrackingType type) {
-  final tag = s.sideEnum?.short;
+  final side = s.sideEnum?.short;
+  final kind = s.kindEnum;
   final base = formatSet(s, type);
-  return tag == null ? base : '$tag $base';
+  final withSide = side == null ? base : '$side $base';
+  return kind == SetKind.normal
+      ? withSide
+      : '$withSide (${kind.label.toLowerCase()})';
 }
