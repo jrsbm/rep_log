@@ -66,20 +66,10 @@ class LogScreen extends ConsumerWidget {
     );
   }
 
-  /// Asks for the day (today preselected), then opens the new workout.
+  /// Starts a workout now and opens it.
   Future<void> _addWorkout(BuildContext context, WidgetRef ref) async {
     final repo = ref.read(workoutRepositoryProvider);
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: now,
-      firstDate: DateTime(2000),
-      lastDate: now,
-    );
-    if (picked == null || !context.mounted) return;
-    final date =
-        DateTime(picked.year, picked.month, picked.day, now.hour, now.minute);
-    final id = await repo.createWorkout(date);
+    final id = await repo.createWorkout();
     if (!context.mounted) return;
     await openWorkout(context, ref, id);
   }
@@ -173,6 +163,15 @@ class _WorkoutTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final w = summary.workout;
+
+    final rawTitle = w.title;
+    final title = (rawTitle != null && rawTitle.isNotEmpty) ? rawTitle : null;
+    final dateText = DateFormat('EEE d MMM').format(w.date);
+    final time = DateFormat('HH:mm');
+    final end = w.endedAt;
+    final timeText =
+        end == null ? time.format(w.date) : '${time.format(w.date)}–${time.format(end)}';
+
     final names = summary.exerciseNames;
     final shown = names.take(3).join(', ');
     final extra = names.length > 3 ? ' +${names.length - 3}' : '';
@@ -184,11 +183,13 @@ class _WorkoutTile extends ConsumerWidget {
     final stats = statParts.isEmpty ? null : statParts.join(' · ');
 
     return ListTile(
-      title: Text(DateFormat('EEE d MMM').format(w.date)),
-      isThreeLine: stats != null,
+      title: Text(title ?? dateText),
+      isThreeLine: title != null || stats != null,
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (title != null)
+            Text('$dateText · $timeText', style: theme.textTheme.bodySmall),
           Text(names.isEmpty ? 'Empty workout' : '$shown$extra',
               maxLines: 2, overflow: TextOverflow.ellipsis),
           if (stats != null) Text(stats, style: theme.textTheme.bodySmall),

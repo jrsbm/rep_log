@@ -128,6 +128,16 @@ Map<String, int> _columns(List<Data?> header) {
   return columns;
 }
 
+/// "18:30" -> 1110 minutes since midnight. Null if it isn't a time.
+int? _minutesOfDay(String? text) {
+  if (text == null) return null;
+  final match = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(text);
+  if (match == null) return null;
+  final hours = int.parse(match.group(1)!);
+  final minutes = int.parse(match.group(2)!);
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+}
+
 // ------------------------------------------------------------------- Log
 
 class _PendingWorkout {
@@ -164,6 +174,9 @@ void _readLog(Sheet sheet, ImportPlan plan) {
   final cNote = col('note');
   final cKind = col('set type');
   final cSuperset = col('superset');
+  final cTitle = col('title');
+  final cStart = col('start');
+  final cEnd = col('end');
 
   final pending = <String, _PendingWorkout>{};
   var order = 0;
@@ -292,6 +305,9 @@ void _readLog(Sheet sheet, ImportPlan plan) {
 
     // Consecutive rows of the same exercise form one entry.
     final draft = workout.draft;
+    draft.title ??= _text(at(cTitle));
+    draft.startMinutes ??= _minutesOfDay(_text(at(cStart)));
+    draft.endMinutes ??= _minutesOfDay(_text(at(cEnd)));
     EntryDraft entry;
     if (draft.entries.isNotEmpty &&
         draft.entries.last.exerciseName.toLowerCase() == key) {
@@ -334,7 +350,17 @@ void _readLog(Sheet sheet, ImportPlan plan) {
     final day = '${d.year}-${d.month}-${d.day}';
     final k = perDay[day] ?? 0;
     perDay[day] = k + 1;
-    p.draft.date = DateTime(d.year, d.month, d.day, 12, k);
+
+    final start = p.draft.startMinutes;
+    p.draft.date = start != null
+        ? DateTime(d.year, d.month, d.day, start ~/ 60, start % 60)
+        : DateTime(d.year, d.month, d.day, 12, k);
+
+    final end = p.draft.endMinutes;
+    if (end != null) {
+      final endedAt = DateTime(d.year, d.month, d.day, end ~/ 60, end % 60);
+      if (endedAt.isAfter(p.draft.date)) p.draft.endedAt = endedAt;
+    }
     plan.workouts.add(p.draft);
   }
 }

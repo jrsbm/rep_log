@@ -74,3 +74,37 @@ String formatSetWithSide(SetEntry s, TrackingType type) {
       ? withSide
       : '$withSide (${kind.label.toLowerCase()})';
 }
+
+List<String> _labelsForKinds(List<SetKind> kinds) {
+  var number = 0;
+  var drops = 0;
+  final labels = <String>[];
+  for (final kind in kinds) {
+    switch (kind) {
+      case SetKind.warmup:
+        drops = 0;
+        labels.add('Warm up');
+      case SetKind.normal:
+        number++;
+        drops = 0;
+        labels.add('$number');
+      case SetKind.drop:
+        drops++;
+        final base = number == 0 ? 'D' : '${number}D';
+        labels.add(drops == 1 ? base : '$base$drops');
+    }
+  }
+  return labels;
+}
+
+/// Labels for the sets of one exercise (and one side), in order.
+/// Warm-ups are not numbered; normal sets are 1, 2, 3...; a drop set is the
+/// previous number plus D (3, then 3D). Keys are the set ids.
+Map<int, String> setLabels(List<SetEntry> sets) {
+  final labels = _labelsForKinds([for (final s in sets) s.kindEnum]);
+  return {for (var i = 0; i < sets.length; i++) sets[i].id: labels[i]};
+}
+
+/// The label a new set of [kind] would get after [sets].
+String nextSetLabel(List<SetEntry> sets, SetKind kind) =>
+    _labelsForKinds([for (final s in sets) s.kindEnum, kind]).last;

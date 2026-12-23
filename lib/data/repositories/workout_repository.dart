@@ -381,9 +381,42 @@ class WorkoutRepository {
         .get();
   }
 
-  Future<void> updateWorkoutDate(int id, DateTime date) =>
+  /// Moves the workout to another day; the end time moves with it.
+  Future<void> updateWorkoutDate(int id, DateTime date) {
+    return _db.transaction(() async {
+      final workout = await (_db.select(_db.workouts)
+            ..where((w) => w.id.equals(id)))
+          .getSingleOrNull();
+      if (workout == null) return;
+
+      final end = workout.endedAt;
+      await (_db.update(_db.workouts)..where((w) => w.id.equals(id))).write(
+        WorkoutsCompanion(
+          date: Value(date),
+          endedAt: end == null
+              ? const Value<DateTime?>.absent()
+              : Value<DateTime?>(end.add(date.difference(workout.date))),
+        ),
+      );
+    });
+  }
+
+  Future<void> updateWorkoutTitle(int id, String? title) {
+    final trimmed = title?.trim();
+    return (_db.update(_db.workouts)..where((w) => w.id.equals(id))).write(
+      WorkoutsCompanion(
+          title: Value(trimmed == null || trimmed.isEmpty ? null : trimmed)),
+    );
+  }
+
+  /// The start of a workout is its [Workouts.date] (date and time).
+  Future<void> updateWorkoutStart(int id, DateTime start) =>
       (_db.update(_db.workouts)..where((w) => w.id.equals(id)))
-          .write(WorkoutsCompanion(date: Value(date)));
+          .write(WorkoutsCompanion(date: Value(start)));
+
+  Future<void> updateWorkoutEnd(int id, DateTime? end) =>
+      (_db.update(_db.workouts)..where((w) => w.id.equals(id)))
+          .write(WorkoutsCompanion(endedAt: Value(end)));
 
   /// Deletes the workout; its exercises and sets go with it (cascade).
   Future<void> deleteWorkout(int id) =>
@@ -513,9 +546,11 @@ class WorkoutRepository {
       }
 
       for (final w in workouts) {
-        final workoutId = await _db
-            .into(_db.workouts)
-            .insert(WorkoutsCompanion.insert(date: w.date));
+        final workoutId = await _db.into(_db.workouts).insert(
+            WorkoutsCompanion.insert(
+                date: w.date,
+                title: Value(w.title),
+                endedAt: Value(w.endedAt)));
 
                 var position = 0;
         EntryDraft? previous;

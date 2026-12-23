@@ -45,6 +45,11 @@ class WorkoutDraft {
   DateTime date;
   final List<EntryDraft> entries = [];
 
+  String? title;
+  int? startMinutes; // minutes since midnight, if the file had a start time
+  int? endMinutes;
+  DateTime? endedAt;
+
   /// Whether the exercise at [i] is in a superset with the one before it.
   bool linkedWithPrevious(int i) =>
       i > 0 &&

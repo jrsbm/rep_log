@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../common/confirm_dialog.dart';
 import '../common/format.dart';
 import '../exercises/exercise_library_screen.dart';
 import '../progress/exercise_progress_screen.dart';
+import 'set_suggestion.dart';
 
 /// Opens a workout; when you come back, removes it if nothing was logged.
 Future<void> openWorkout(
@@ -61,23 +63,41 @@ class WorkoutScreen extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Something went wrong: $e')),
         data: (exercises) {
-          if (exercises.isEmpty) {
-            return const Center(
-              child: Text('No exercises yet.\nTap "Add exercise" to start.',
-                  textAlign: TextAlign.center),
-            );
-          }
+          // Item 0 is the header; then the exercises (or a hint if none).
+          final bodyCount = exercises.isEmpty ? 1 : exercises.length;
           return ListView.builder(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
-            itemCount: exercises.length,
-            itemBuilder: (_, i) => _ExerciseCard(
-              key: ValueKey(exercises[i].entry.id),
-              workoutId: workoutId,
-              logged: exercises[i],
-              linkedAbove: i > 0 && exercises[i].entry.supersetWithPrevious,
-              linkedBelow: i + 1 < exercises.length &&
-                  exercises[i + 1].entry.supersetWithPrevious,
-            ),
+            itemCount: bodyCount + 1,
+            itemBuilder: (_, i) {
+              if (i == 0) {
+                return workout == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _WorkoutHeader(
+                            key: ValueKey(workout.id), workout: workout),
+                      );
+              }
+              if (exercises.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.only(top: 48),
+                  child: Center(
+                    child: Text('No exercises yet.\nTap "Add exercise" to start.',
+                        textAlign: TextAlign.center),
+                  ),
+                );
+              }
+              final index = i - 1;
+              return _ExerciseCard(
+                key: ValueKey(exercises[index].entry.id),
+                workoutId: workoutId,
+                logged: exercises[index],
+                linkedAbove:
+                    index > 0 && exercises[index].entry.supersetWithPrevious,
+                linkedBelow: index + 1 < exercises.length &&
+                    exercises[index + 1].entry.supersetWithPrevious,
+              );
+            },
           );
         },
       ),
@@ -129,6 +149,183 @@ Future<Exercise?> _pickExercise(BuildContext context) {
   );
 }
 
+// ------------------------------------------------------------ header
+
+/// Title, start time and end time of the workout.
+class _WorkoutHeader extends ConsumerStatefulWidget {
+  const _WorkoutHeader({super.key, required this.workout});
+  final Workout workout;
+
+  @override
+  ConsumerState<_WorkoutHeader> createState() => _WorkoutHeaderState();
+}
+
+class _WorkoutHeaderState extends ConsumerState<_WorkoutHeader> {
+  late final WorkoutRepository _repo;
+  late final TextEditingController _title;
+  Timer? _debounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = ref.read(workoutRepositoryProvider);
+    _title = TextEditingController(text: widget.workout.title ?? '');
+  }
+
+  @override
+  void dispose() {
+    // Don't lose a title typed just before leaving the screen.
+    final timer = _debounce;
+    if (timer != null && timer.isActive) {
+      timer.cancel();
+      _repo.updateWorkoutTitle(widget.workout.id, _title.text);
+    }
+    _title.dispose();
+    super.dispose();
+  }
+
+  void _onTitleChanged(String text) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 600),
+        () => _repo.updateWorkoutTitle(widget.workout.id, text));
+  }
+
+  void _snack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _pickStart() async {
+    final w = widget.workout;
+    final picked = await showTimePicker(
+        context: context, initialTime: TimeOfDay.fromDateTime(w.date));
+    if (picked == null || !mounted) return;
+
+    final start =
+        DateTime(w.date.year, w.date.month, w.date.day, picked.hour, picked.minute);
+    final end = w.endedAt;
+    if (end != null && !end.isAfter(start)) {
+      _snack('The start time must be before the end time.');
+      return;
+    }
+    await _repo.updateWorkoutStart(w.id, start);
+  }
+
+  Future<void> _pickEnd() async {
+    final w = widget.workout;
+    final picked = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay.fromDateTime(w.endedAt ?? DateTime.now()));
+    if (picked == null || !mounted) return;
+
+    final end =
+        DateTime(w.date.year, w.date.month, w.date.day, picked.hour, picked.minute);
+    if (!end.isAfter(w.date)) {
+      _snack('The end time must be after the start time.');
+      return;
+    }
+    await _repo.updateWorkoutEnd(w.id, end);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.workout;
+    final end = w.endedAt;
+    final theme = Theme.of(context);
+
+    String? duration;
+    if (end != null) {
+      final minutes = end.difference(w.date).inMinutes;
+      duration = minutes >= 60
+          ? '${minutes ~/ 60} h ${minutes % 60} min'
+          : '$minutes min';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _title,
+          textCapitalization: TextCapitalization.sentences,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'Title',
+            hintText: 'e.g. Push day',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: _onTitleChanged,
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child:
+                  _TimeField(label: 'Start', value: w.date, onTap: _pickStart),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _TimeField(
+                label: 'End',
+                value: end,
+                onTap: _pickEnd,
+                onClear:
+                    end == null ? null : () => _repo.updateWorkoutEnd(w.id, null),
+              ),
+            ),
+          ],
+        ),
+        if (duration != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Text('Duration: $duration',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ),
+      ],
+    );
+  }
+}
+
+class _TimeField extends StatelessWidget {
+  const _TimeField({
+    required this.label,
+    required this.value,
+    required this.onTap,
+    this.onClear,
+  });
+
+  final String label;
+  final DateTime? value;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          suffixIcon: onClear == null
+              ? const Icon(Icons.schedule)
+              : IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Clear',
+                  onPressed: onClear,
+                ),
+        ),
+        child: Text(v == null ? 'Not set' : DateFormat('HH:mm').format(v)),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------ exercise card
+
 class _ExerciseCard extends ConsumerWidget {
   const _ExerciseCard({
     super.key,
@@ -174,6 +371,15 @@ class _ExerciseCard extends ConsumerWidget {
         : logged.sets;
     final pairRows = max(lefts.length, rights.length);
 
+    final plainLabels = setLabels(plain);
+    final leftLabels = setLabels(lefts);
+    final rightLabels = setLabels(rights);
+    String plainLabel(SetEntry s) {
+      final base = plainLabels[s.id] ?? '';
+      final tag = s.sideEnum?.short; // only if the exercise isn't sided now
+      return tag == null ? base : '$tag $base';
+    }
+
     const radius = Radius.circular(12);
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
@@ -181,6 +387,54 @@ class _ExerciseCard extends ConsumerWidget {
         bottom: linkedBelow ? Radius.zero : radius,
       ),
     );
+
+    // The one row of buttons at the bottom of the card.
+    final supersetButton = IconButton(
+      icon: const Icon(Icons.add_link),
+      tooltip: 'Add superset exercise',
+      onPressed: () => _addSuperset(context, repo),
+    );
+    final progressButton = IconButton(
+      icon: const Icon(Icons.bar_chart),
+      tooltip: 'Progress',
+      onPressed: () => _openProgress(context),
+    );
+    final Widget actions;
+    if (!type.hasSets) {
+      actions = Row(children: [supersetButton]);
+    } else if (sided) {
+      actions = Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          TextButton.icon(
+            icon: const Icon(Icons.add),
+            label: const Text('Add left'),
+            onPressed: () => _openAdd(context, repo, previous, Side.left),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [supersetButton, progressButton],
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.add),
+            label: const Text('Add right'),
+            onPressed: () => _openAdd(context, repo, previous, Side.right),
+          ),
+        ],
+      );
+    } else {
+      actions = Row(
+        children: [
+          IconButton.filledTonal(
+            icon: const Icon(Icons.add),
+            tooltip: 'Add set',
+            onPressed: () => _openAdd(context, repo, previous, null),
+          ),
+          supersetButton,
+          progressButton,
+        ],
+      );
+    }
 
     return Card(
       margin: EdgeInsets.only(bottom: linkedBelow ? 0 : 12),
@@ -197,7 +451,7 @@ class _ExerciseCard extends ConsumerWidget {
           children: [
             if (linkedAbove) const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -216,11 +470,6 @@ class _ExerciseCard extends ConsumerWidget {
                       ),
                       PopupMenuButton<String>(
                         onSelected: (action) {
-                          if (action == 'progress') {
-                            Navigator.of(context).push(MaterialPageRoute(
-                                builder: (_) => ExerciseProgressScreen(
-                                    exercise: logged.exercise)));
-                          }
                           if (action == 'note') _editNote(context, repo);
                           if (action == 'unlink') {
                             repo.unlinkSuperset(logged.entry.id);
@@ -228,9 +477,6 @@ class _ExerciseCard extends ConsumerWidget {
                           if (action == 'remove') _confirmRemove(context, repo);
                         },
                         itemBuilder: (_) => [
-                          if (type.hasSets)
-                            const PopupMenuItem(
-                                value: 'progress', child: Text('Progress')),
                           PopupMenuItem(
                               value: 'note',
                               child: Text(sessionNote.isEmpty
@@ -294,6 +540,7 @@ class _ExerciseCard extends ConsumerWidget {
                           key: ValueKey(set.id),
                           set: set,
                           type: type,
+                          label: plainLabel(set),
                           alignEnd: false,
                           onTap: () => _openEdit(context, repo, set),
                         ),
@@ -309,6 +556,7 @@ class _ExerciseCard extends ConsumerWidget {
                                       key: ValueKey(lefts[i].id),
                                       set: lefts[i],
                                       type: type,
+                                      label: leftLabels[lefts[i].id] ?? '',
                                       alignEnd: false,
                                       onTap: () =>
                                           _openEdit(context, repo, lefts[i]),
@@ -321,6 +569,7 @@ class _ExerciseCard extends ConsumerWidget {
                                       key: ValueKey(rights[i].id),
                                       set: rights[i],
                                       type: type,
+                                      label: rightLabels[rights[i].id] ?? '',
                                       alignEnd: true,
                                       onTap: () =>
                                           _openEdit(context, repo, rights[i]),
@@ -329,43 +578,8 @@ class _ExerciseCard extends ConsumerWidget {
                             ),
                           ],
                         ),
-                    if (sided)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          TextButton.icon(
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add left'),
-                            onPressed: () =>
-                                _openAdd(context, repo, previous, Side.left),
-                          ),
-                          TextButton.icon(
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add right'),
-                            onPressed: () =>
-                                _openAdd(context, repo, previous, Side.right),
-                          ),
-                        ],
-                      )
-                    else
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add set'),
-                          onPressed: () =>
-                              _openAdd(context, repo, previous, null),
-                        ),
-                      ),
                   ],
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.add_link),
-                      label: const Text('Add superset exercise'),
-                      onPressed: () => _addSuperset(context, repo),
-                    ),
-                  ),
+                  actions,
                 ],
               ),
             ),
@@ -375,47 +589,49 @@ class _ExerciseCard extends ConsumerWidget {
     );
   }
 
-  /// Prefill for a new set: the last working set of the same side in this
-  /// workout, else the first working set of that side last time, else any
-  /// recent set. Warm-up sets are only used if there is nothing else.
-  SetEntry? _seedFor(Side? side, List<SetEntry> previous) {
-    bool sameSide(SetEntry s) => s.side == side?.name;
-    final current = logged.sets.where(sameSide).toList();
-    final before = previous.where(sameSide).toList();
-
-    SetEntry? working(List<SetEntry> sets, {required bool last}) {
-      final w = sets.where((s) => !s.isWarmup).toList();
-      if (w.isEmpty) return null;
-      return last ? w.last : w.first;
-    }
-
-    return working(current, last: true) ??
-        working(before, last: false) ??
-        (current.isNotEmpty ? current.last : null) ??
-        (before.isNotEmpty ? before.first : null) ??
-        (logged.sets.isNotEmpty ? logged.sets.last : null) ??
-        (previous.isNotEmpty ? previous.first : null);
+  void _openProgress(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ExerciseProgressScreen(exercise: logged.exercise)));
   }
 
   void _openAdd(BuildContext context, WorkoutRepository repo,
       List<SetEntry> previous, Side? side) {
-    final seed = _seedFor(side, previous);
-    final number = logged.sets.where((s) => s.side == side?.name).length + 1;
-    final label = side == null ? 'Set $number' : '${side.label} set $number';
+    final other = side == null
+        ? null
+        : (side == Side.left ? Side.right : Side.left);
+    bool on(SetEntry s, Side? x) => s.side == x?.name;
 
-    _showEditor(
-      context,
-      title: '${logged.exercise.name} · $label',
-      type: logged.exercise.type,
-      // New sets are always "normal", whatever the set they are copied from.
-      initial: seed == null
+    // Values for a new set of the given kind, copied from the same set
+    // last time or from the other side.
+    SetValues? suggest(SetKind kind) {
+      final suggestion = suggestSet(
+        kind: kind,
+        current: logged.sets.where((s) => on(s, side)).toList(),
+        otherSideCurrent: other == null
+            ? const []
+            : logged.sets.where((s) => on(s, other)).toList(),
+        previous: previous.where((s) => on(s, side)).toList(),
+        previousOtherSide: other == null
+            ? const []
+            : previous.where((s) => on(s, other)).toList(),
+      );
+      return suggestion == null
           ? null
           : SetValues(
-              weight: seed.weight,
-              reps: seed.reps,
-              durationSeconds: seed.durationSeconds,
-              distanceMeters: seed.distanceMeters,
-            ),
+              weight: suggestion.weight,
+              reps: suggestion.reps,
+              durationSeconds: suggestion.durationSeconds,
+              distanceMeters: suggestion.distanceMeters,
+            );
+    }
+
+    final sideName = side == null ? '' : '${side.label.toLowerCase()} ';
+    _showEditor(
+      context,
+      title: '${logged.exercise.name} · New ${sideName}set',
+      type: logged.exercise.type,
+      initial: suggest(SetKind.normal),
+      suggest: suggest,
       onSave: (v) => repo.addSet(
         logged.entry.id,
         weight: v.weight,
@@ -431,13 +647,11 @@ class _ExerciseCard extends ConsumerWidget {
 
   void _openEdit(BuildContext context, WorkoutRepository repo, SetEntry set) {
     final side = set.sideEnum;
-    final label = side == null
-        ? 'Set ${set.setNumber}'
-        : '${side.label} set ${set.setNumber}';
+    final sideName = side == null ? '' : '${side.label.toLowerCase()} ';
 
     _showEditor(
       context,
-      title: '${logged.exercise.name} · $label',
+      title: '${logged.exercise.name} · Edit ${sideName}set',
       type: logged.exercise.type,
       initial: SetValues(
         weight: set.weight,
@@ -489,18 +703,21 @@ class _ExerciseCard extends ConsumerWidget {
   }
 }
 
-/// One set. Left-aligned by default, right-aligned for right-side sets.
+/// One set: its label ("1", "Warm up", "3D") on the left, then the values.
+/// Right-side sets are pushed to the right edge.
 class _SetTile extends StatelessWidget {
   const _SetTile({
     super.key,
     required this.set,
     required this.type,
+    required this.label,
     required this.alignEnd,
     required this.onTap,
   });
 
   final SetEntry set;
   final TrackingType type;
+  final String label;
   final bool alignEnd;
   final VoidCallback onTap;
 
@@ -509,32 +726,48 @@ class _SetTile extends StatelessWidget {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final kind = set.kindEnum;
-    final detail = [
-      '${set.sideEnum?.short ?? ''}${set.setNumber}',
-      if (kind != SetKind.normal) kind.label,
-      if (set.rpe != null) 'RPE ${fmtNum(set.rpe!)}',
-    ].join(' · ');
+
+    final labelColor = switch (kind) {
+      SetKind.normal => muted,
+      SetKind.warmup => muted,
+      SetKind.drop => theme.colorScheme.tertiary,
+    };
 
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Column(
-          crossAxisAlignment:
-              alignEnd ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        child: Row(
+          mainAxisAlignment:
+              alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
           children: [
-            Text(
-              formatSet(set, type),
-              style: theme.textTheme.bodyLarge
-                  ?.copyWith(color: kind == SetKind.warmup ? muted : null),
+            SizedBox(
+              width: 44,
+              child: Text(
+                label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: labelColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
-            Text(
-              detail,
-              style: theme.textTheme.bodySmall?.copyWith(
-                  color: kind == SetKind.normal
-                      ? muted
-                      : theme.colorScheme.tertiary),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    formatSet(set, type),
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                        color: kind == SetKind.warmup ? muted : null),
+                  ),
+                  if (set.rpe != null)
+                    Text('RPE ${fmtNum(set.rpe!)}',
+                        style:
+                            theme.textTheme.bodySmall?.copyWith(color: muted)),
+                ],
+              ),
             ),
           ],
         ),
@@ -585,12 +818,15 @@ class _NoteDialogState extends State<_NoteDialog> {
   }
 }
 
+// ------------------------------------------------------- set editor
+
 Future<void> _showEditor(
   BuildContext context, {
   required String title,
   required TrackingType type,
   required Future<void> Function(SetValues values) onSave,
   SetValues? initial,
+  SetValues? Function(SetKind kind)? suggest,
   Future<void> Function()? onDelete,
 }) {
   return showModalBottomSheet<void>(
@@ -601,6 +837,7 @@ Future<void> _showEditor(
       title: title,
       type: type,
       initial: initial,
+      suggest: suggest,
       onSave: onSave,
       onDelete: onDelete,
     ),
@@ -613,12 +850,17 @@ class _SetEditorSheet extends StatefulWidget {
     required this.type,
     required this.onSave,
     this.initial,
+    this.suggest,
     this.onDelete,
   });
 
   final String title;
   final TrackingType type;
   final SetValues? initial;
+
+  /// For new sets: the values to suggest for a set of the given kind. Used
+  /// again when the user switches the kind before changing any value.
+  final SetValues? Function(SetKind kind)? suggest;
   final Future<void> Function(SetValues values) onSave;
   final Future<void> Function()? onDelete;
 
@@ -645,6 +887,20 @@ class _SetEditorSheetState extends State<_SetEditorSheet> {
   late SetKind _kind = widget.initial?.kind ?? SetKind.normal;
   String? _error;
 
+  // Has the user changed a value? (Then switching the kind keeps it.)
+  bool _touched = false;
+  bool _seeding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final c in [_weight, _reps, _time, _distance]) {
+      c.addListener(() {
+        if (!_seeding) _touched = true;
+      });
+    }
+  }
+
   @override
   void dispose() {
     _weight.dispose();
@@ -656,6 +912,25 @@ class _SetEditorSheetState extends State<_SetEditorSheet> {
   }
 
   void _fail(String message) => setState(() => _error = message);
+
+  void _onKindChanged(SetKind kind) {
+    setState(() => _kind = kind);
+    final suggest = widget.suggest;
+    if (suggest == null || _touched) return;
+    final values = suggest(kind);
+    if (values == null) return;
+
+    _seeding = true;
+    _weight.text = _num(values.weight);
+    _reps.text = values.reps?.toString() ?? '';
+    _time.text = values.durationSeconds == null
+        ? ''
+        : formatDuration(values.durationSeconds!);
+    _distance.text = values.distanceMeters == null
+        ? ''
+        : fmtNum(values.distanceMeters! / widget.type.distanceUnitMeters);
+    _seeding = false;
+  }
 
   void _save() {
     final t = widget.type;
@@ -765,7 +1040,7 @@ class _SetEditorSheetState extends State<_SetEditorSheet> {
                   ButtonSegment(value: k, label: Text(k.label)),
               ],
               selected: {_kind},
-              onSelectionChanged: (s) => setState(() => _kind = s.first),
+              onSelectionChanged: (s) => _onKindChanged(s.first),
             ),
             const SizedBox(height: 16),
             for (final field in fields) ...[field, const SizedBox(height: 12)],

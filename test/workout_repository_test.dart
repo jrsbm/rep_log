@@ -262,4 +262,77 @@ void main() {
     final squatHistory = histories.singleWhere((h) => h.exercise.id == squatId);
     expect(squatHistory.sessions.single.sets.single.weight, 140);
   });
+
+    test('sets are normal by default and warm-ups stay out of the totals', () async {
+    final w = await repo.createWorkout(DateTime(2026, 5, 4));
+    final we = await repo.addExercise(w, benchId);
+    await repo.addSet(we, weight: 60, reps: 8, kind: SetKind.warmup);
+    await repo.addSet(we, weight: 100, reps: 5);
+    await repo.addSet(we, weight: 90, reps: 8, kind: SetKind.drop);
+
+    final sets = (await repo.watchLoggedExercises(w).first).first.sets;
+    expect(sets.map((s) => s.kindEnum),
+        [SetKind.warmup, SetKind.normal, SetKind.drop]);
+
+    final summary = (await repo.watchSummaries().first).single;
+    expect(summary.setCount, 2); // the warm-up is not counted
+    expect(summary.repCount, 13);
+    expect(summary.volume, 100 * 5 + 90 * 8);
+  });
+
+  test('updateSet can change the set type', () async {
+    final w = await repo.createWorkout();
+    final we = await repo.addExercise(w, benchId);
+    await repo.addSet(we, weight: 100, reps: 5);
+    final set = (await repo.watchLoggedExercises(w).first).first.sets.single;
+
+    await repo.updateSet(set.id, weight: 100, reps: 5, kind: SetKind.warmup);
+
+    final updated = (await repo.watchLoggedExercises(w).first).first.sets.single;
+    expect(updated.kindEnum, SetKind.warmup);
+  });
+
+  test('a superset exercise is inserted after its group and linked', () async {
+    final w = await repo.createWorkout();
+    final a = await repo.addExercise(w, benchId);
+    final c = await repo.addExercise(w, squatId);
+    final b = await repo.addExercise(w, squatId, supersetWith: a);
+    final d = await repo.addExercise(w, benchId, supersetWith: a); // joins a+b
+
+    final entries =
+        (await repo.watchLoggedExercises(w).first).map((l) => l.entry).toList();
+    expect(entries.map((e) => e.id), [a, b, d, c]);
+    expect(entries.map((e) => e.supersetWithPrevious), [false, true, true, false]);
+  });
+
+  test('removing the first exercise of a superset keeps the rest linked', () async {
+    final w = await repo.createWorkout();
+    final a = await repo.addExercise(w, benchId);
+    final b = await repo.addExercise(w, squatId, supersetWith: a);
+    final d = await repo.addExercise(w, benchId, supersetWith: a);
+
+    await repo.removeExercise(a);
+
+    final entries =
+        (await repo.watchLoggedExercises(w).first).map((l) => l.entry).toList();
+    expect(entries.map((e) => e.id), [b, d]);
+    expect(entries.map((e) => e.supersetWithPrevious), [false, true]);
+  });
+
+  test('removing a middle exercise keeps the chain, unlinking splits it', () async {
+    final w = await repo.createWorkout();
+    final a = await repo.addExercise(w, benchId);
+    final b = await repo.addExercise(w, squatId, supersetWith: a);
+    final d = await repo.addExercise(w, benchId, supersetWith: a);
+
+    await repo.removeExercise(b);
+    var entries =
+        (await repo.watchLoggedExercises(w).first).map((l) => l.entry).toList();
+    expect(entries.map((e) => e.supersetWithPrevious), [false, true]);
+
+    await repo.unlinkSuperset(d);
+    entries =
+        (await repo.watchLoggedExercises(w).first).map((l) => l.entry).toList();
+    expect(entries.map((e) => e.supersetWithPrevious), [false, false]);
+  });
 }
