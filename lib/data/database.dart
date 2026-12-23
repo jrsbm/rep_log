@@ -23,6 +23,8 @@ class Workouts extends Table {
   IntColumn get id => integer().autoIncrement()();
   DateTimeColumn get date => dateTime()();
   TextColumn get notes => text().nullable()();
+  TextColumn get title => text().nullable()();
+  DateTimeColumn get endedAt => dateTime().nullable()();
 }
 
 class WorkoutExercises extends Table {

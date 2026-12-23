@@ -332,4 +332,26 @@ void main() {
     // Importing it again adds nothing.
     expect((await service.buildPreview(plan)).duplicateCount, 1);
   });
+
+  test('title, start and end time survive an export and import', () async {
+    final source = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(source.close);
+    final sourceRepo = WorkoutRepository(source);
+
+    final bench = await make(source, 'Test Bench');
+    final w = await sourceRepo.createWorkout(DateTime(2026, 5, 4, 18, 30));
+    await sourceRepo.updateWorkoutTitle(w, 'Push day');
+    await sourceRepo.updateWorkoutEnd(w, DateTime(2026, 5, 4, 19, 45));
+    final e = await sourceRepo.addExercise(w, bench);
+    await sourceRepo.addSet(e, weight: 100, reps: 5);
+
+    final plan = readWorkbook(buildWorkbook(await sourceRepo.loadExportData()));
+    expect(plan.errors, isEmpty);
+    await service.apply(await service.buildPreview(plan));
+
+    final workout = (await repo.watchSummaries().first).single.workout;
+    expect(workout.title, 'Push day');
+    expect(workout.date, DateTime(2026, 5, 4, 18, 30));
+    expect(workout.endedAt, DateTime(2026, 5, 4, 19, 45));
+  });
 }

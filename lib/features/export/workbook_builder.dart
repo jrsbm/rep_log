@@ -14,10 +14,10 @@ final _dateStyle =
 const _logHeaders = [
   'Date', 'Workout', 'Exercise', 'Muscle group', 'Type', 'Side', 'Set',
   'Weight (kg)', 'Reps', 'Time (s)', 'Distance (m)', 'RPE', 'Volume (kg)',
-  'Note', 'Set type', 'Superset',
+  'Note', 'Set type', 'Superset', 'Title', 'Start', 'End',
 ];
 const _logWidths = <double>[
-  12, 9, 24, 14, 22, 8, 6, 12, 8, 10, 13, 6, 12, 40, 10, 9,
+  12, 9, 24, 14, 22, 8, 6, 12, 8, 10, 13, 6, 12, 40, 10, 9, 24, 8, 8,
 ];
 
 const _summaryHeaders = [
@@ -52,6 +52,9 @@ CellValue? _int(int? v) => v == null ? null : IntCellValue(v);
 CellValue? _num(double? v) => v == null ? null : DoubleCellValue(v);
 CellValue _date(DateTime d) =>
     DateCellValue(year: d.year, month: d.month, day: d.day);
+
+String _hhmm(DateTime d) =>
+    '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
 void _put(Sheet sheet, int row, int col, CellValue? value, {CellStyle? style}) {
   if (value == null) return;
@@ -102,6 +105,12 @@ void _writeLog(Sheet sheet, ExportData data) {
   for (var i = 0; i < data.workouts.length; i++) {
     final workout = data.workouts[i];
     final entries = entriesByWorkout[workout.id] ?? const <WorkoutExercise>[];
+    final end = workout.endedAt;
+    final workoutCells = <CellValue?>[
+      _text(workout.title),
+      TextCellValue(_hhmm(workout.date)),
+      end == null ? null : TextCellValue(_hhmm(end)),
+    ];
 
     // Number the supersets of this workout 1, 2, 3...
     final groupOf = <int, int>{};
@@ -140,6 +149,7 @@ void _writeLog(Sheet sheet, ExportData data) {
             _text(entry.note),
             null,
             superset,
+            ...workoutCells,
           ],
           styles: {0: _dateStyle},
         );
@@ -166,6 +176,7 @@ void _writeLog(Sheet sheet, ExportData data) {
             _text(k == 0 ? entry.note : null),
             TextCellValue(s.kindEnum.label),
             superset,
+            ...workoutCells,
           ],
           styles: {0: _dateStyle},
         );
